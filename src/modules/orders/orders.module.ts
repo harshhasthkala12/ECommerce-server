@@ -1,0 +1,20 @@
+import { Module } from '@nestjs/common';
+import { MongooseModule } from '@nestjs/mongoose';
+import { Product, ProductSchema } from '../product/schemas/product.schema';
+import { OrderController } from './controllers/order.controller';
+import { OrderRepository } from './repositories/order.repository';
+import { Order, OrderSchema } from './schemas/order.schema';
+import { OrderAccessService } from './services/order-access.service';
+import { OrderService } from './services/order.service';
+@Module({
+  imports: [
+    MongooseModule.forFeature([
+      { name: Order.name, schema: OrderSchema },
+      { name: Product.name, schema: ProductSchema },
+    ]),
+  ],
+  controllers: [OrderController],
+  providers: [OrderRepository, OrderAccessService, OrderService],
+  exports: [OrderService],
+})
+export class OrdersModule {}

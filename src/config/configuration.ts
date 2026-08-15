@@ -1,0 +1,52 @@
+export interface ApplicationConfig {
+  port: number;
+  nodeEnv: string;
+  frontendOrigins: string[];
+  orderAccessSecret: string;
+  database: {
+    uri: string;
+    connectTimeoutMs: number;
+    socketTimeoutMs: number;
+    serverSelectionTimeoutMs: number;
+    retryAttempts: number;
+    retryDelayMs: number;
+    minPoolSize: number;
+    maxPoolSize: number;
+    maxIdleTimeMs: number;
+    waitQueueTimeoutMs: number;
+  };
+  firebase: {
+    projectId: string;
+    clientEmail: string;
+    privateKey: string;
+  };
+}
+
+export default (): ApplicationConfig => ({
+  port: Number(process.env.PORT),
+  nodeEnv: process.env.NODE_ENV ?? 'development',
+  frontendOrigins: (process.env.FRONTEND_URL ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+  orderAccessSecret: process.env.ORDER_ACCESS_SECRET ?? '',
+  database: {
+    uri: process.env.MONGODB_URI ?? '',
+    connectTimeoutMs: Number(process.env.MONGODB_CONNECT_TIMEOUT_MS),
+    socketTimeoutMs: Number(process.env.MONGODB_SOCKET_TIMEOUT_MS),
+    serverSelectionTimeoutMs: Number(
+      process.env.MONGODB_SERVER_SELECTION_TIMEOUT_MS,
+    ),
+    retryAttempts: Number(process.env.MONGODB_RETRY_ATTEMPTS),
+    retryDelayMs: Number(process.env.MONGODB_RETRY_DELAY_MS),
+    minPoolSize: Number(process.env.MONGODB_MIN_POOL_SIZE),
+    maxPoolSize: Number(process.env.MONGODB_MAX_POOL_SIZE),
+    maxIdleTimeMs: Number(process.env.MONGODB_MAX_IDLE_TIME_MS),
+    waitQueueTimeoutMs: Number(process.env.MONGODB_WAIT_QUEUE_TIMEOUT_MS),
+  },
+  firebase: {
+    projectId: process.env.FIREBASE_PROJECT_ID ?? '',
+    clientEmail: process.env.FIREBASE_CLIENT_EMAIL ?? '',
+    privateKey: (process.env.FIREBASE_PRIVATE_KEY ?? '').replace(/\\n/g, '\n'),
+  },
+});
