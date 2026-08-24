@@ -24,9 +24,6 @@ export class ProductVariantResponseDto {
   @ApiPropertyOptional({ minimum: 0 })
   price?: number;
 
-  @ApiPropertyOptional({ minimum: 0 })
-  compareAtPrice?: number;
-
   @ApiPropertyOptional()
   imageUrl?: string;
 
@@ -42,15 +39,15 @@ export class ProductAttributeResponseDto {
   values!: string[];
 }
 
-export class ProductSpecificationResponseDto {
-  @ApiProperty()
-  name!: string;
+export class ProductCustomizationResponseDto {
+  @ApiProperty({ default: false })
+  text!: boolean;
 
-  @ApiProperty()
-  value!: string;
+  @ApiProperty({ default: false })
+  images!: boolean;
 
-  @ApiPropertyOptional()
-  group?: string;
+  @ApiProperty({ default: false })
+  spotifyLink!: boolean;
 }
 
 export class ProductSeoResponseDto {
@@ -79,6 +76,9 @@ export class ProductResponseDto {
   @ApiProperty()
   _id!: string;
 
+  @ApiProperty({ pattern: '^[A-Za-z0-9]{10}$', example: 'AbC123xyz0' })
+  productId!: string;
+
   @ApiProperty()
   name!: string;
 
@@ -103,10 +103,10 @@ export class ProductResponseDto {
   @ApiProperty({ type: [ProductAttributeResponseDto] })
   attributes!: ProductAttributeResponseDto[];
 
-  @ApiProperty({ type: [ProductSpecificationResponseDto] })
-  specifications!: ProductSpecificationResponseDto[];
+  @ApiProperty({ type: ProductCustomizationResponseDto })
+  customization!: ProductCustomizationResponseDto;
 
-  @ApiProperty({ minimum: 0 })
+  @ApiProperty({ minimum: 0, type: Number, example: 149900 })
   pricing!: number;
 
   @ApiProperty({ type: ProductSeoResponseDto })
@@ -132,4 +132,45 @@ export class ProductResponseDto {
 
   @ApiProperty()
   updatedAt!: Date;
+}
+
+export class ProductPaginationResponseDto {
+  @ApiProperty() page!: number;
+  @ApiProperty() limit!: number;
+  @ApiProperty() total!: number;
+  @ApiProperty() totalPages!: number;
+}
+
+export class ProductListDataResponseDto {
+  @ApiProperty({ type: [ProductResponseDto] }) products!: ProductResponseDto[];
+  @ApiProperty({ type: ProductPaginationResponseDto })
+  pagination!: ProductPaginationResponseDto;
+}
+
+export class ProductListApiResponseDto {
+  @ApiProperty({ example: true }) success!: true;
+  @ApiProperty({ example: '2026-08-23T12:00:00.000Z' }) timestamp!: string;
+  @ApiProperty({ type: ProductListDataResponseDto })
+  data!: ProductListDataResponseDto;
+}
+
+export class ProductApiResponseDto {
+  @ApiProperty({ example: true }) success!: true;
+  @ApiProperty({ example: '2026-08-23T12:00:00.000Z' }) timestamp!: string;
+  @ApiProperty({ type: ProductResponseDto }) data!: ProductResponseDto;
+}
+
+export class ProductArrayApiResponseDto {
+  @ApiProperty({ example: true }) success!: true;
+  @ApiProperty({ example: '2026-08-23T12:00:00.000Z' }) timestamp!: string;
+  @ApiProperty({ type: [ProductResponseDto] }) data!: ProductResponseDto[];
+}
+
+export class ProductErrorResponseDto {
+  @ApiProperty({ example: false }) success!: false;
+  @ApiProperty({ example: '2026-08-23T12:00:00.000Z' }) timestamp!: string;
+  @ApiProperty({
+    example: { code: 'PRODUCT_NOT_FOUND', message: 'Product not found' },
+  })
+  error!: { code: string; message: string };
 }

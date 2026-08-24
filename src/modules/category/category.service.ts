@@ -1,6 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ApplicationException } from '../../common/exceptions/application.exception';
-import { PaginatedResult } from '../../shared/helpers/pagination.helper';
 import { ProductQueryDto } from '../product/dto/product-query.dto';
 import { PublicProduct } from '../product/product.repository';
 import { ProductService } from '../product/product.service';
@@ -54,7 +53,7 @@ export class CategoryService {
   async findProducts(
     slug: string,
     query: ProductQueryDto,
-  ): Promise<PaginatedResult<PublicProduct>> {
+  ): ReturnType<ProductService['findAll']> {
     const category = await this.getBySlug(slug);
     const categoryIds = await this.repository.findPublicSubtreeIds(
       category._id,

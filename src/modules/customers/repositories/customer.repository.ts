@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { CustomerStatus } from '../enums/customer-status.enum';
 import { Customer, CustomerDocument } from '../schemas/customer.schema';
 
 @Injectable()
@@ -11,26 +10,20 @@ export class CustomerRepository {
     private readonly model: Model<CustomerDocument>,
   ) {}
 
-  create(data: Partial<Customer>): Promise<CustomerDocument> {
-    return this.model.create(data);
+  findById(id: string): Promise<CustomerDocument | null> {
+    return this.model.findById(id).exec();
   }
 
-  findActiveById(id: string): Promise<CustomerDocument | null> {
-    return this.model
-      .findOne({
-        _id: new Types.ObjectId(id),
-        status: { $ne: CustomerStatus.DELETED },
-      })
+  updateName(id: string, name: string): Promise<CustomerDocument | null> {
+    return this.model.findByIdAndUpdate(id, { name }, { new: true }).exec();
+  }
+
+  async addOrder(customerId: string, orderId: Types.ObjectId): Promise<void> {
+    await this.model
+      .updateOne(
+        { _id: new Types.ObjectId(customerId) },
+        { $addToSet: { orders: orderId } },
+      )
       .exec();
-  }
-
-  findByFirebaseUid(firebaseUid: string): Promise<CustomerDocument | null> {
-    return this.model
-      .findOne({ firebaseUid, status: { $ne: CustomerStatus.DELETED } })
-      .exec();
-  }
-
-  save(customer: CustomerDocument): Promise<CustomerDocument> {
-    return customer.save();
   }
 }

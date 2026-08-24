@@ -14,6 +14,8 @@ import { ProductModule } from './modules/product/product.module';
 import { CategoryModule } from './modules/category/category.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { CustomersModule } from './modules/customers/customers.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { WishlistModule } from './modules/wishlist/wishlist.module';
 
 @Module({
   imports: [
@@ -31,11 +33,13 @@ import { CustomersModule } from './modules/customers/customers.module';
       },
     ]),
     DatabaseModule,
+    AuthModule,
     HealthModule,
     ProductModule,
     CategoryModule,
     OrdersModule,
     CustomersModule,
+    WishlistModule,
   ],
   providers: [
     { provide: APP_PIPE, useClass: GlobalValidationPipe },

@@ -1,0 +1,3 @@
+export const FIREBASE_APP = Symbol('FIREBASE_APP');
+export const FIREBASE_AUTH = Symbol('FIREBASE_AUTH');
+export const FIREBASE_STORAGE_BUCKET = Symbol('FIREBASE_STORAGE_BUCKET');

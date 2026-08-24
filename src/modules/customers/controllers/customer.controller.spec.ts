@@ -4,12 +4,12 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { CustomerService } from '../services/customer.service';
 import { CustomerController } from './customer.controller';
 
-describe('CustomerController Swagger', () => {
+describe('CustomerController', () => {
   let app: INestApplication;
 
   afterEach(async () => app?.close());
 
-  it('generates documentation for every customer and address endpoint', async () => {
+  it('documents only authenticated self-service routes', async () => {
     const module = await Test.createTestingModule({
       controllers: [CustomerController],
       providers: [{ provide: CustomerService, useValue: {} }],
@@ -18,19 +18,18 @@ describe('CustomerController Swagger', () => {
     await app.init();
     const document = SwaggerModule.createDocument(
       app,
-      new DocumentBuilder().setTitle('test').setVersion('1').build(),
+      new DocumentBuilder()
+        .setTitle('test')
+        .setVersion('1')
+        .addBearerAuth({}, 'firebase-auth')
+        .build(),
     );
-    expect(Object.keys(document.paths)).toEqual(
-      expect.arrayContaining([
-        '/customers',
-        '/customers/{id}',
-        '/customers/{customerId}/addresses',
-        '/customers/{customerId}/addresses/{addressId}',
-        '/customers/{customerId}/addresses/{addressId}/default',
-      ]),
-    );
-    expect(document.paths['/customers']?.post?.tags).toContain(
-      'Customers (development only)',
-    );
+    expect(Object.keys(document.paths).sort()).toEqual([
+      '/customers/me',
+      '/customers/me/orders',
+    ]);
+    expect(document.paths['/customers/me']?.get?.security).toEqual([
+      { 'firebase-auth': [] },
+    ]);
   });
 });

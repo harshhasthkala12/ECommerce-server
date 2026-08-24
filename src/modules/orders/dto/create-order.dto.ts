@@ -29,7 +29,6 @@ export class CustomerDto {
   @ApiProperty() @IsString() @Length(1, 120) name!: string;
   @ApiProperty() @IsPhoneNumber() phone!: string;
   @ApiPropertyOptional() @IsOptional() @IsEmail() email?: string;
-  @ApiPropertyOptional() @IsOptional() @IsMongoId() customerId?: string;
 }
 export class AddressDto {
   @ApiProperty() @IsString() @Length(1, 120) fullName!: string;

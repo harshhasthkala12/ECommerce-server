@@ -38,6 +38,7 @@ function setup(products = [product]) {
     create: jest.fn((value: Record<string, unknown>) => {
       created.push(value);
       return Promise.resolve({
+        _id: new Types.ObjectId(),
         ...value,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -59,15 +60,18 @@ function setup(products = [product]) {
     hash: jest.fn((value: string) => `hash:${value}`),
     require: jest.fn((raw: string) => ({ raw, hash: `hash:${raw}` })),
   };
+  const customers = { addOrder: jest.fn().mockResolvedValue(undefined) };
   return {
     service: new OrderService(
       repository as never,
       access as never,
+      customers as never,
       productModel as never,
     ),
     repository,
     productModel,
     created,
+    customers,
   };
 }
 
@@ -95,6 +99,30 @@ describe('OrderService', () => {
       'idempotency-key-2',
     );
     expect(productModel.find).toHaveBeenCalledTimes(1);
+  });
+  it('links authenticated checkout without changing the guest access response', async () => {
+    const context = setup();
+    const customerId = new Types.ObjectId().toString();
+    const result = await context.service.create(
+      dto,
+      'idempotency-key-authenticated',
+      undefined,
+      {
+        customerId,
+        firebaseUid: 'uid-1',
+        phone: '+919876543210',
+        name: 'Customer',
+      },
+    );
+    expect(result.accessToken).toHaveLength(43);
+    expect(context.customers.addOrder).toHaveBeenCalledWith(
+      customerId,
+      expect.any(Types.ObjectId),
+    );
+    expect(
+      (context.created[0]!.customer as { customerId: Types.ObjectId })
+        .customerId,
+    ).toEqual(new Types.ObjectId(customerId));
   });
   it('rejects a missing product without creating an order', async () => {
     const { service, repository } = setup([]);

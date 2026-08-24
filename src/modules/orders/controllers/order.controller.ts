@@ -34,6 +34,8 @@ import {
   OrderResponseDto,
 } from '../dto/order-response.dto';
 import { OrderService } from '../services/order.service';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 
 @ApiTags('Orders')
 @Public()
@@ -49,6 +51,12 @@ export class OrderController {
     description: 'Unique client-generated UUID v4',
   })
   @ApiHeader({
+    name: 'Authorization',
+    required: false,
+    description:
+      'Optional Firebase Bearer token; links the created order to the authenticated customer',
+  })
+  @ApiHeader({
     name: 'X-Order-Access-Token',
     required: false,
     description: 'Reuse a token to add this order to an existing guest scope',
@@ -62,6 +70,7 @@ export class OrderController {
     @Body() dto: CreateOrderDto,
     @Headers(IDEMPOTENCY_HEADER) key?: string,
     @Headers(ORDER_ACCESS_HEADER) token?: string,
+    @CurrentUser() user?: AuthenticatedUser,
   ) {
     if (
       !key ||
@@ -72,7 +81,7 @@ export class OrderController {
       throw new BadRequestException(
         'A UUID v4 Idempotency-Key header is required',
       );
-    return this.service.create(dto, key, token);
+    return this.service.create(dto, key, token, user);
   }
   @Get()
   @ApiOperation({ summary: 'List orders in the supplied guest access scope' })

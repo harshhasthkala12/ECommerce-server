@@ -1,9 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ApplicationException } from '../../common/exceptions/application.exception';
-import {
-  paginate,
-  PaginatedResult,
-} from '../../shared/helpers/pagination.helper';
 import { ProductLimitQueryDto } from './dto/product-query.dto';
 import { ProductFindOptions } from './interfaces/product-query.interface';
 import { PublicProduct, ProductRepository } from './product.repository';
@@ -12,11 +8,25 @@ import { PublicProduct, ProductRepository } from './product.repository';
 export class ProductService {
   constructor(private readonly repository: ProductRepository) {}
 
-  async findAll(
-    query: ProductFindOptions,
-  ): Promise<PaginatedResult<PublicProduct>> {
+  async findAll(query: ProductFindOptions): Promise<{
+    products: PublicProduct[];
+    pagination: {
+      page: number;
+      limit: number;
+      total: number;
+      totalPages: number;
+    };
+  }> {
     const result = await this.repository.findPublicProducts(query);
-    return paginate(result.items, result.total, query);
+    return {
+      products: result.items,
+      pagination: {
+        page: query.page,
+        limit: query.limit,
+        total: result.total,
+        totalPages: Math.ceil(result.total / query.limit),
+      },
+    };
   }
 
   async findBySlug(slug: string): Promise<PublicProduct> {

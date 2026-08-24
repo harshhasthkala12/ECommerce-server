@@ -8,7 +8,7 @@ import type {
   ProductImage,
   ProductRating,
   ProductSeo,
-  ProductSpecification,
+  ProductCustomization,
   ProductVariant,
 } from '../interfaces/product.interface';
 import { PRODUCT_VALIDATION } from '../validation/product.validation';
@@ -35,15 +35,15 @@ export class ProductAttributeSchema implements ProductAttribute {
 }
 
 @Schema({ _id: false })
-export class ProductSpecificationSchema implements ProductSpecification {
-  @Prop({ required: true, trim: true })
-  name!: string;
+export class ProductCustomizationSchema implements ProductCustomization {
+  @Prop({ default: false })
+  text!: boolean;
 
-  @Prop({ required: true, trim: true })
-  value!: string;
+  @Prop({ default: false })
+  images!: boolean;
 
-  @Prop({ trim: true })
-  group?: string;
+  @Prop({ default: false })
+  spotifyLink!: boolean;
 }
 
 @Schema({ _id: false })
@@ -60,9 +60,6 @@ export class ProductVariantSchema implements ProductVariant {
   @Prop({ min: 0 })
   price?: number;
 
-  @Prop({ min: 0 })
-  compareAtPrice?: number;
-
   @Prop({ trim: true })
   imageUrl?: string;
 
@@ -77,7 +74,6 @@ export class ProductVariantSchema implements ProductVariant {
   isActive!: boolean;
 }
 
-@Schema({ _id: false })
 @Schema({ _id: false })
 export class ProductSeoSchema implements ProductSeo {
   @Prop({ trim: true, maxlength: 70 })
@@ -106,8 +102,8 @@ const ProductImageDefinition = SchemaFactory.createForClass(ProductImageSchema);
 const ProductAttributeDefinition = SchemaFactory.createForClass(
   ProductAttributeSchema,
 );
-const ProductSpecificationDefinition = SchemaFactory.createForClass(
-  ProductSpecificationSchema,
+const ProductCustomizationDefinition = SchemaFactory.createForClass(
+  ProductCustomizationSchema,
 );
 const ProductVariantDefinition =
   SchemaFactory.createForClass(ProductVariantSchema);
@@ -115,8 +111,30 @@ const ProductSeoDefinition = SchemaFactory.createForClass(ProductSeoSchema);
 const ProductRatingDefinition =
   SchemaFactory.createForClass(ProductRatingSchema);
 
+const PRODUCT_ID_CHARACTERS =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+export function generateProductId(): string {
+  return Array.from(
+    { length: 10 },
+    () =>
+      PRODUCT_ID_CHARACTERS[
+        Math.floor(Math.random() * PRODUCT_ID_CHARACTERS.length)
+      ],
+  ).join('');
+}
+
 @Schema({ timestamps: true, collection: 'products', versionKey: false })
 export class Product implements ProductCatalogItem {
+  @Prop({
+    required: true,
+    unique: true,
+    sparse: true,
+    match: /^[A-Za-z0-9]{10}$/,
+    default: generateProductId,
+  })
+  productId!: string;
+
   @Prop({
     required: true,
     trim: true,
@@ -165,10 +183,17 @@ export class Product implements ProductCatalogItem {
   @Prop({ type: [ProductAttributeDefinition], default: [] })
   attributes!: ProductAttributeSchema[];
 
-  @Prop({ type: [ProductSpecificationDefinition], default: [] })
-  specifications!: ProductSpecificationSchema[];
+  @Prop({ type: ProductCustomizationDefinition, default: () => ({}) })
+  customization!: ProductCustomizationSchema;
 
-  @Prop({ required: true, min: 0 })
+  @Prop({
+    required: true,
+    min: 0,
+    validate: {
+      validator: Number.isInteger,
+      message: 'Product pricing must be an integer',
+    },
+  })
   pricing!: number;
 
   @Prop({
@@ -248,6 +273,7 @@ ProductSchema.index(
 ProductSchema.index(
   {
     name: 'text',
+    productId: 'text',
     shortDescription: 'text',
     longDescription: 'text',
     tags: 'text',
@@ -255,7 +281,13 @@ ProductSchema.index(
   },
   {
     name: 'product_catalog_text_search',
-    weights: { name: 10, 'variants.sku': 8, tags: 5, shortDescription: 3 },
+    weights: {
+      name: 10,
+      productId: 8,
+      'variants.sku': 8,
+      tags: 5,
+      shortDescription: 3,
+    },
     default_language: 'english',
   },
 );
@@ -266,4 +298,12 @@ ProductSchema.index(
     sparse: true,
     name: 'product_variant_sku_unique',
   },
+);
+ProductSchema.index(
+  { isFeatured: 1, status: 1 },
+  { name: 'product_featured_status' },
+);
+ProductSchema.index(
+  { status: 1, isAvailable: 1 },
+  { name: 'product_status_availability' },
 );

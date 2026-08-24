@@ -2,14 +2,12 @@ import { Types } from 'mongoose';
 
 export interface CategoryImage {
   url: string;
-  altText?: string;
 }
 
 export interface CategorySeo {
   title?: string;
   description?: string;
   keywords: string[];
-  canonicalUrl?: string;
 }
 
 export interface CategoryTreeItem {
@@ -18,10 +16,10 @@ export interface CategoryTreeItem {
   description?: string;
   image?: CategoryImage;
   seo: CategorySeo;
-  parent?: Types.ObjectId;
+  parent?: Types.ObjectId | null;
   ancestors: Types.ObjectId[];
   level: number;
-  sortOrder: number;
+  productCount: number;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;

@@ -1,18 +1,20 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
+import type {
+  CategoryImage,
+  CategorySeo,
+  CategoryTreeItem,
+} from '../interfaces/category.interface';
 import { CATEGORY_VALIDATION } from '../validation/category.validation';
 
 @Schema({ _id: false })
-export class CategoryImageSchema {
+export class CategoryImageSchema implements CategoryImage {
   @Prop({ required: true, trim: true })
   url!: string;
-
-  @Prop({ trim: true })
-  altText?: string;
 }
 
 @Schema({ _id: false })
-export class CategorySeoSchema {
+export class CategorySeoSchema implements CategorySeo {
   @Prop({ trim: true, maxlength: CATEGORY_VALIDATION.SEO_TITLE_MAX_LENGTH })
   title?: string;
 
@@ -24,9 +26,6 @@ export class CategorySeoSchema {
 
   @Prop({ type: [String], default: [] })
   keywords!: string[];
-
-  @Prop({ trim: true })
-  canonicalUrl?: string;
 }
 
 const CategoryImageDefinition =
@@ -34,7 +33,7 @@ const CategoryImageDefinition =
 const CategorySeoDefinition = SchemaFactory.createForClass(CategorySeoSchema);
 
 @Schema({ timestamps: true, collection: 'categories', versionKey: false })
-export class Category {
+export class Category implements CategoryTreeItem {
   @Prop({
     required: true,
     trim: true,
@@ -79,8 +78,8 @@ export class Category {
   @Prop({ default: 0, min: 0 })
   level!: number;
 
-  @Prop({ default: 0 })
-  sortOrder!: number;
+  @Prop({ default: 0, min: 0 })
+  productCount!: number;
 
   @Prop({ default: true })
   isActive!: boolean;
@@ -97,7 +96,7 @@ CategorySchema.index(
   { unique: true, name: 'category_slug_unique' },
 );
 CategorySchema.index(
-  { parent: 1, isActive: 1, sortOrder: 1, name: 1 },
+  { parent: 1, isActive: 1 },
   { name: 'category_children_listing' },
 );
 CategorySchema.index(
@@ -105,8 +104,12 @@ CategorySchema.index(
   { name: 'category_subtree' },
 );
 CategorySchema.index(
-  { isActive: 1, level: 1, sortOrder: 1, name: 1 },
+  { isActive: 1, level: 1 },
   { name: 'category_tree_listing' },
+);
+CategorySchema.index(
+  { productCount: 1, isActive: 1 },
+  { name: 'category_product_count_listing' },
 );
 CategorySchema.index(
   { name: 'text', description: 'text', 'seo.keywords': 'text' },

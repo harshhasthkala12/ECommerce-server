@@ -24,6 +24,15 @@ async function bootstrap(): Promise<void> {
     .setTitle('Ecommerce API')
     .setDescription('Public catalog and platform API')
     .setVersion('1.0')
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'Firebase ID token',
+        description: 'Firebase ID token from the Firebase Client SDK',
+      },
+      'firebase-auth',
+    )
     .addApiKey(
       {
         type: 'apiKey',

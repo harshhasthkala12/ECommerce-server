@@ -14,8 +14,9 @@ export type PublicProduct = Omit<Product, 'stockReference' | 'status'> & {
   _id: Types.ObjectId;
 };
 
-const PUBLIC_PRODUCT_FIELDS = [
+export const PUBLIC_PRODUCT_FIELDS = [
   '_id',
+  'productId',
   'name',
   'slug',
   'shortDescription',
@@ -26,11 +27,10 @@ const PUBLIC_PRODUCT_FIELDS = [
   'variants.name',
   'variants.attributes',
   'variants.price',
-  'variants.compareAtPrice',
   'variants.imageUrl',
   'variants.isActive',
   'attributes',
-  'specifications',
+  'customization',
   'pricing',
   'seo',
   'tags',
@@ -64,15 +64,34 @@ export class ProductRepository extends BaseRepository<ProductDocument> {
         .exec(),
       this.model.countDocuments(filter).exec(),
     ]);
-    return { items, total };
+    return { items: items.map((item) => this.orderImages(item)), total };
   }
 
-  findPublicBySlug(slug: string): Promise<PublicProduct | null> {
-    return this.model
+  async findPublicBySlug(slug: string): Promise<PublicProduct | null> {
+    const product = await this.model
       .findOne({ slug, status: PRODUCT_STATUS.ACTIVE })
       .select(PUBLIC_PRODUCT_FIELDS)
       .lean<PublicProduct>()
       .exec();
+    return product ? this.orderImages(product) : null;
+  }
+
+  async findPublicById(id: string): Promise<PublicProduct | null> {
+    const product = await this.model
+      .findOne({ _id: new Types.ObjectId(id), status: PRODUCT_STATUS.ACTIVE })
+      .select(PUBLIC_PRODUCT_FIELDS)
+      .lean<PublicProduct>()
+      .exec();
+    return product ? this.orderImages(product) : null;
+  }
+
+  async findPublicByIds(ids: Types.ObjectId[]): Promise<PublicProduct[]> {
+    const products = await this.model
+      .find({ _id: { $in: ids }, status: PRODUCT_STATUS.ACTIVE })
+      .select(PUBLIC_PRODUCT_FIELDS)
+      .lean<PublicProduct[]>()
+      .exec();
+    return products.map((product) => this.orderImages(product));
   }
 
   findFeatured(limit: number): Promise<PublicProduct[]> {
@@ -94,7 +113,7 @@ export class ProductRepository extends BaseRepository<ProductDocument> {
       .exec();
     if (!source) return null;
 
-    return this.model
+    const products = await this.model
       .find({
         _id: { $ne: new Types.ObjectId(id) },
         status: PRODUCT_STATUS.ACTIVE,
@@ -105,20 +124,29 @@ export class ProductRepository extends BaseRepository<ProductDocument> {
       .limit(limit)
       .lean<PublicProduct[]>()
       .exec();
+    return products.map((product) => this.orderImages(product));
   }
 
-  private findCurated(
+  private async findCurated(
     filter: Record<string, unknown>,
     sort: Record<string, 1 | -1>,
     limit: number,
   ): Promise<PublicProduct[]> {
-    return this.model
+    const products = await this.model
       .find({ ...filter, status: PRODUCT_STATUS.ACTIVE })
       .select(PUBLIC_PRODUCT_FIELDS)
       .sort(sort)
       .limit(limit)
       .lean<PublicProduct[]>()
       .exec();
+    return products.map((product) => this.orderImages(product));
+  }
+
+  private orderImages(product: PublicProduct): PublicProduct {
+    return {
+      ...product,
+      images: [...product.images].sort((a, b) => a.position - b.position),
+    };
   }
 
   private buildFilter(options: ProductFindOptions): Record<string, unknown> {

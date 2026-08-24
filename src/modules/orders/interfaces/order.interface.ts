@@ -32,7 +32,6 @@ export interface OrderItem {
   imageUrl?: string;
   quantity: number;
   unitPrice: number;
-  compareAtPrice?: number;
   subtotal: number;
   attributes?: Record<string, string>;
 }

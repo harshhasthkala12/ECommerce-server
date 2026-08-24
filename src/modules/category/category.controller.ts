@@ -1,4 +1,11 @@
-import { Controller, Get, Header, Param, Query } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Header,
+  Param,
+  Query,
+  UseFilters,
+} from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiNotFoundResponse,
@@ -8,8 +15,8 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Public } from '../../common/decorators/public.decorator';
-import { PaginatedResult } from '../../shared/helpers/pagination.helper';
-import { PublicProduct } from '../product/product.repository';
+import { ProductExceptionFilter } from '../product/filters/product-exception.filter';
+import { ProductErrorResponseDto } from '../product/dto/product-response.dto';
 import { CategoryProductQueryDto } from './dto/category-product-query.dto';
 import { CategorySlugParamDto } from './dto/category-param.dto';
 import {
@@ -69,17 +76,18 @@ export class CategoryController {
   @ApiParam({ name: 'slug', example: 'mens-shoes' })
   @ApiOkResponse({ type: CategoryProductsApiResponseDto })
   @ApiBadRequestResponse({
-    type: CategoryErrorResponseDto,
+    type: ProductErrorResponseDto,
     description: 'Invalid slug or query parameters',
   })
   @ApiNotFoundResponse({
-    type: CategoryErrorResponseDto,
+    type: ProductErrorResponseDto,
     description: 'Category not found',
   })
+  @UseFilters(ProductExceptionFilter)
   findProducts(
     @Param() params: CategorySlugParamDto,
     @Query() query: CategoryProductQueryDto,
-  ): Promise<PaginatedResult<PublicProduct>> {
+  ): ReturnType<CategoryService['findProducts']> {
     return this.categoryService.findProducts(params.slug, query);
   }
 

@@ -6,6 +6,7 @@ describe('ProductSchema', () => {
 
     expect(paths).toEqual(
       expect.arrayContaining([
+        'productId',
         'name',
         'slug',
         'shortDescription',
@@ -14,7 +15,7 @@ describe('ProductSchema', () => {
         'images',
         'variants',
         'attributes',
-        'specifications',
+        'customization',
         'pricing',
         'stockReference',
         'seo',
@@ -34,12 +35,50 @@ describe('ProductSchema', () => {
     expect(ProductSchema.path('pricing').instance).toBe('Number');
   });
 
-  it('does not retain removed image fields', () => {
+  it('models images using position as their only ordering metadata', () => {
     const imageSchema = ProductSchema.path('images').schema;
 
     expect(imageSchema).toBeDefined();
-    expect(imageSchema?.path('isPrimary')).toBeUndefined();
+    expect(Object.keys(imageSchema?.paths ?? {})).toEqual([
+      'url',
+      'altText',
+      'position',
+    ]);
     expect(imageSchema?.path('position').instance).toBe('Number');
+  });
+
+  it('keeps the canonical variant shape', () => {
+    const variantSchema = ProductSchema.path('variants').schema;
+    expect(
+      Object.keys(variantSchema?.paths ?? {}).filter(
+        (path) => !path.endsWith('.$*'),
+      ),
+    ).toEqual([
+      'sku',
+      'name',
+      'attributes',
+      'price',
+      'imageUrl',
+      'stockReference',
+      'isActive',
+    ]);
+  });
+
+  it('models customization input availability', () => {
+    const customizationSchema = ProductSchema.path('customization').schema;
+
+    expect(customizationSchema).toBeDefined();
+    expect(customizationSchema?.path('text').instance).toBe('Boolean');
+    expect(customizationSchema?.path('images').instance).toBe('Boolean');
+    expect(customizationSchema?.path('spotifyLink').instance).toBe('Boolean');
+  });
+
+  it('only accepts integer pricing', () => {
+    const pricingPath = ProductSchema.path('pricing');
+    const validators = pricingPath.validators.map(({ validator }) => validator);
+
+    expect(validators.some((validator) => validator(149900))).toBe(true);
+    expect(validators.some((validator) => !validator(1499.5))).toBe(true);
   });
 
   it('indexes category-scoped product sort orders', () => {
@@ -65,6 +104,14 @@ describe('ProductSchema', () => {
       status: 1,
       'ratings.average': -1,
       reviewCount: -1,
+    });
+    expect(indexes.get('product_featured_status')).toEqual({
+      isFeatured: 1,
+      status: 1,
+    });
+    expect(indexes.get('product_status_availability')).toEqual({
+      status: 1,
+      isAvailable: 1,
     });
   });
 });

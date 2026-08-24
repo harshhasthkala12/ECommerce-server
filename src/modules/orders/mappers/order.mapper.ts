@@ -15,7 +15,6 @@ export class OrderMapper {
         imageUrl: item.imageUrl,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
-        compareAtPrice: item.compareAtPrice,
         subtotal: item.subtotal,
         attributes: item.attributes,
       })),

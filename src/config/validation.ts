@@ -18,6 +18,7 @@ interface EnvironmentVariables {
   FIREBASE_PROJECT_ID: string;
   FIREBASE_CLIENT_EMAIL: string;
   FIREBASE_PRIVATE_KEY: string;
+  FIREBASE_STORAGE_BUCKET: string;
 }
 
 const environmentSchema = Joi.object<EnvironmentVariables>({
@@ -46,6 +47,7 @@ const environmentSchema = Joi.object<EnvironmentVariables>({
   FIREBASE_PROJECT_ID: Joi.string().required(),
   FIREBASE_CLIENT_EMAIL: Joi.string().email().required(),
   FIREBASE_PRIVATE_KEY: Joi.string().required(),
+  FIREBASE_STORAGE_BUCKET: Joi.string().required(),
 }).unknown(true);
 
 export function validateEnvironment(

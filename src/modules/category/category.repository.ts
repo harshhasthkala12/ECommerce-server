@@ -18,7 +18,7 @@ const PUBLIC_CATEGORY_FIELDS = [
   'parent',
   'ancestors',
   'level',
-  'sortOrder',
+  'productCount',
   'createdAt',
   'updatedAt',
 ].join(' ');
@@ -35,7 +35,7 @@ export class CategoryRepository extends BaseRepository<CategoryDocument> {
     return this.model
       .find({ isActive: true })
       .select(PUBLIC_CATEGORY_FIELDS)
-      .sort({ level: 1, sortOrder: 1, name: 1 })
+      .sort({ level: 1, name: 1 })
       .lean<PublicCategory[]>()
       .exec();
   }
@@ -52,7 +52,7 @@ export class CategoryRepository extends BaseRepository<CategoryDocument> {
     return this.model
       .find({ parent, isActive: true })
       .select(PUBLIC_CATEGORY_FIELDS)
-      .sort({ sortOrder: 1, name: 1 })
+      .sort({ name: 1 })
       .lean<PublicCategory[]>()
       .exec();
   }

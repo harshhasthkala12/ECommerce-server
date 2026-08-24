@@ -12,10 +12,10 @@ export interface ProductAttribute {
   values: string[];
 }
 
-export interface ProductSpecification {
-  name: string;
-  value: string;
-  group?: string;
+export interface ProductCustomization {
+  text: boolean;
+  images: boolean;
+  spotifyLink: boolean;
 }
 
 export interface ProductVariant {
@@ -23,7 +23,6 @@ export interface ProductVariant {
   name: string;
   attributes: Record<string, string>;
   price?: number;
-  compareAtPrice?: number;
   imageUrl?: string;
   stockReference?: Types.ObjectId;
   isActive: boolean;
@@ -42,6 +41,7 @@ export interface ProductRating {
 }
 
 export interface ProductCatalogItem {
+  productId: string;
   name: string;
   slug: string;
   shortDescription?: string;
@@ -50,7 +50,7 @@ export interface ProductCatalogItem {
   images: ProductImage[];
   variants: ProductVariant[];
   attributes: ProductAttribute[];
-  specifications: ProductSpecification[];
+  customization: ProductCustomization;
   pricing: number;
   stockReference?: Types.ObjectId;
   seo: ProductSeo;
@@ -62,4 +62,17 @@ export interface ProductCatalogItem {
   isFeatured: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export type ProductErrorCode =
+  | 'VALIDATION_ERROR'
+  | 'UNAUTHORIZED'
+  | 'PRODUCT_NOT_FOUND'
+  | 'PRODUCT_CONFLICT'
+  | 'INTERNAL_SERVER_ERROR';
+
+export interface ProductErrorResponse {
+  success: false;
+  timestamp: string;
+  error: { code: ProductErrorCode; message: string };
 }

@@ -17,6 +17,8 @@ import { OrderMapper } from '../mappers/order.mapper';
 import { OrderItem } from '../interfaces/order.interface';
 import { OrderRepository } from '../repositories/order.repository';
 import { OrderAccessService } from './order-access.service';
+import { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
+import { CustomerService } from '../../customers/services/customer.service';
 
 type CheckoutProduct = Omit<Product, 'variants'> & {
   _id: Types.ObjectId;
@@ -28,6 +30,7 @@ export class OrderService {
   constructor(
     private readonly orders: OrderRepository,
     private readonly access: OrderAccessService,
+    private readonly customers: CustomerService,
     @InjectModel(Product.name)
     private readonly products: Model<ProductDocument>,
   ) {}
@@ -36,6 +39,7 @@ export class OrderService {
     dto: CreateOrderDto,
     idempotencyKey: string,
     suppliedToken?: string,
+    user?: AuthenticatedUser,
   ): Promise<{ order: Record<string, unknown>; accessToken: string }> {
     const rawToken = suppliedToken
       ? this.access.require(suppliedToken).raw
@@ -47,7 +51,8 @@ export class OrderService {
       accessTokenHash,
       idempotencyKeyHash,
     );
-    if (existing) return this.replay(existing, requestFingerprint, rawToken);
+    if (existing)
+      return this.replay(existing, requestFingerprint, rawToken, user);
 
     const ids = [...new Set(dto.items.map((item) => item.productId))];
     const products = await this.products
@@ -76,9 +81,7 @@ export class OrderService {
         idempotencyKeyHash,
         requestFingerprint,
         customer: {
-          customerId: dto.customer.customerId
-            ? new Types.ObjectId(dto.customer.customerId)
-            : undefined,
+          customerId: user ? new Types.ObjectId(user.customerId) : undefined,
           guestPhone: dto.customer.phone,
           guestEmail: dto.customer.email,
           customerName: dto.customer.name,
@@ -101,6 +104,7 @@ export class OrderService {
         ],
         metadata: dto.metadata ?? {},
       });
+      if (user) await this.customers.addOrder(user.customerId, order._id);
       return { order: OrderMapper.toResponse(order), accessToken: rawToken };
     } catch (error: unknown) {
       if (this.isDuplicate(error)) {
@@ -109,7 +113,7 @@ export class OrderService {
           idempotencyKeyHash,
         );
         if (duplicate)
-          return this.replay(duplicate, requestFingerprint, rawToken);
+          return this.replay(duplicate, requestFingerprint, rawToken, user);
       }
       throw new ApplicationException(
         'Unable to create order',
@@ -184,16 +188,21 @@ export class OrderService {
       sku: variant?.sku,
       name: variant ? `${product.name} - ${variant.name}` : product.name,
       slug: product.slug,
-      imageUrl: variant?.imageUrl ?? product.images[0]?.url,
+      imageUrl: variant?.imageUrl ?? this.primaryImageUrl(product.images),
       quantity: input.quantity,
       unitPrice,
-      compareAtPrice:
-        variant?.compareAtPrice === undefined
-          ? undefined
-          : this.toPaise(variant.compareAtPrice, input.productId),
       subtotal: this.safeMultiply(unitPrice, input.quantity),
       attributes: variant?.attributes,
     };
+  }
+  private primaryImageUrl(images: Product['images']): string | undefined {
+    return images.reduce<Product['images'][number] | undefined>(
+      (primary, image) =>
+        primary === undefined || image.position < primary.position
+          ? image
+          : primary,
+      undefined,
+    )?.url;
   }
   private toPaise(value: number, productId: string): number {
     const paise = Math.round(value * 100);
@@ -236,6 +245,7 @@ export class OrderService {
     order: import('../schemas/order.schema').Order,
     fingerprint: string,
     token: string,
+    user?: AuthenticatedUser,
   ) {
     if (order.requestFingerprint !== fingerprint)
       throw new ApplicationException(
@@ -243,7 +253,11 @@ export class OrderService {
         'IDEMPOTENCY_CONFLICT',
         HttpStatus.CONFLICT,
       );
-    return { order: OrderMapper.toResponse(order), accessToken: token };
+    const result = { order: OrderMapper.toResponse(order), accessToken: token };
+    if (!user) return result;
+    return this.customers
+      .addOrder(user.customerId, order._id)
+      .then(() => result);
   }
   private isDuplicate(error: unknown): boolean {
     return (

@@ -4,9 +4,6 @@ import { ProductResponseDto } from '../../product/dto/product-response.dto';
 export class CategoryImageResponseDto {
   @ApiProperty()
   url!: string;
-
-  @ApiPropertyOptional()
-  altText?: string;
 }
 
 export class CategorySeoResponseDto {
@@ -18,9 +15,6 @@ export class CategorySeoResponseDto {
 
   @ApiProperty({ type: [String] })
   keywords!: string[];
-
-  @ApiPropertyOptional()
-  canonicalUrl?: string;
 }
 
 export class CategoryResponseDto {
@@ -51,8 +45,8 @@ export class CategoryResponseDto {
   @ApiProperty({ minimum: 0 })
   level!: number;
 
-  @ApiProperty()
-  sortOrder!: number;
+  @ApiProperty({ minimum: 0, default: 0 })
+  productCount!: number;
 
   @ApiProperty()
   createdAt!: Date;
@@ -74,24 +68,18 @@ export class PaginationMetaResponseDto {
   limit!: number;
 
   @ApiProperty({ example: 42 })
-  totalItems!: number;
+  total!: number;
 
   @ApiProperty({ example: 3 })
   totalPages!: number;
-
-  @ApiProperty({ example: true })
-  hasNextPage!: boolean;
-
-  @ApiProperty({ example: false })
-  hasPreviousPage!: boolean;
 }
 
 export class PaginatedCategoryProductsResponseDto {
   @ApiProperty({ type: [ProductResponseDto] })
-  items!: ProductResponseDto[];
+  products!: ProductResponseDto[];
 
   @ApiProperty({ type: PaginationMetaResponseDto })
-  meta!: PaginationMetaResponseDto;
+  pagination!: PaginationMetaResponseDto;
 }
 
 export class CategoryListApiResponseDto {

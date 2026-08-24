@@ -48,7 +48,6 @@ const Item = new MongooseSchema<OrderItem>(
     imageUrl: String,
     quantity: { type: Number, required: true, min: 1 },
     unitPrice: { type: Number, required: true, min: 0 },
-    compareAtPrice: Number,
     subtotal: { type: Number, required: true, min: 0 },
     attributes: { type: Map, of: String },
   },
@@ -92,6 +91,8 @@ const Timeline = new MongooseSchema<OrderTimeline>(
 
 @Schema({ collection: 'orders', timestamps: true, versionKey: false })
 export class Order {
+  _id!: import('mongoose').Types.ObjectId;
+
   @Prop({ required: true }) orderNumber!: string;
   @Prop({ required: true, select: false }) accessTokenHash!: string;
   @Prop({ required: true, select: false }) idempotencyKeyHash!: string;

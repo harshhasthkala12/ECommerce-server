@@ -1,6 +1,7 @@
 import { Controller, Get, HttpStatus } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApplicationException } from '../../common/exceptions/application.exception';
+import { Public } from '../../common/decorators/public.decorator';
 import {
   DatabaseHealth,
   DatabaseHealthIndicator,
@@ -15,6 +16,7 @@ interface HealthStatus {
 }
 
 @Controller('health')
+@Public()
 export class HealthController {
   constructor(
     private readonly configService: ConfigService,
