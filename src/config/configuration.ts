@@ -26,10 +26,7 @@ export interface ApplicationConfig {
 export default (): ApplicationConfig => ({
   port: Number(process.env.PORT),
   nodeEnv: process.env.NODE_ENV ?? 'development',
-  frontendOrigins: (process.env.FRONTEND_URL ?? '')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean),
+  frontendOrigins: ['https://harshhasthkala--harsh-hasthkala-c2d79.asia-southeast1.hosted.app',],
   orderAccessSecret: process.env.ORDER_ACCESS_SECRET ?? '',
   database: {
     uri: process.env.MONGODB_URI ?? '',
