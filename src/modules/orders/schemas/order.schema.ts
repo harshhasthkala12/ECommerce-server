@@ -38,11 +38,18 @@ const Customer = new MongooseSchema<OrderCustomer>(
   },
   { _id: false },
 );
+const ItemCustomization = new MongooseSchema(
+  {
+    text: String,
+    images: [String],
+    spotifyLink: String,
+  },
+  { _id: false },
+);
 const Item = new MongooseSchema<OrderItem>(
   {
     productId: { type: MongooseSchema.Types.ObjectId, required: true },
     variantId: MongooseSchema.Types.ObjectId,
-    sku: String,
     name: { type: String, required: true },
     slug: String,
     imageUrl: String,
@@ -50,6 +57,9 @@ const Item = new MongooseSchema<OrderItem>(
     unitPrice: { type: Number, required: true, min: 0 },
     subtotal: { type: Number, required: true, min: 0 },
     attributes: { type: Map, of: String },
+    customization: {
+      type: ItemCustomization,
+    },
   },
   { _id: false },
 );
@@ -59,7 +69,6 @@ const Pricing = new MongooseSchema<OrderPricing>(
     subtotal: { type: Number, required: true },
     discount: { type: Number, default: 0 },
     shippingFee: { type: Number, default: 0 },
-    tax: { type: Number, default: 0 },
     grandTotal: { type: Number, required: true },
   },
   { _id: false },
@@ -84,7 +93,6 @@ const Timeline = new MongooseSchema<OrderTimeline>(
   {
     status: { type: String, enum: Object.values(OrderStatus), required: true },
     timestamp: { type: Date, required: true },
-    note: String,
   },
   { _id: false },
 );

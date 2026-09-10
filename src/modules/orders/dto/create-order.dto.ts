@@ -56,6 +56,29 @@ export class AddressDto {
   @MaxLength(200)
   landmark?: string;
 }
+export class OrderItemCustomizationDto {
+  @ApiPropertyOptional({ example: 'Happy Birthday' })
+  @IsOptional()
+  @IsString()
+  text?: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['https://firebasestorage.googleapis.com/v0/b/example/custom.png'],
+  })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  images?: string[];
+
+  @ApiPropertyOptional({
+    example: 'https://open.spotify.com/track/123456',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^https:\/\/open\.spotify\.com\//)
+  spotifyLink?: string;
+}
 export class CreateOrderItemDto {
   @ApiProperty() @IsMongoId() productId!: string;
   @ApiPropertyOptional() @IsOptional() @IsMongoId() variantId?: string;
@@ -64,6 +87,12 @@ export class CreateOrderItemDto {
   @Min(1)
   @Max(MAX_ORDER_QUANTITY)
   quantity!: number;
+
+  @ApiPropertyOptional({ type: OrderItemCustomizationDto })
+  @ValidateNested()
+  @IsOptional()
+  @Type(() => OrderItemCustomizationDto)
+  customization?: OrderItemCustomizationDto;
 }
 export class CreateOrderDto {
   @ApiProperty({ type: CustomerDto })

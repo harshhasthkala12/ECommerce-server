@@ -9,7 +9,6 @@ export class OrderMapper {
       items: order.items.map((item) => ({
         productId: item.productId.toString(),
         variantId: item.variantId?.toString(),
-        sku: item.sku,
         name: item.name,
         slug: item.slug,
         imageUrl: item.imageUrl,
@@ -17,6 +16,7 @@ export class OrderMapper {
         unitPrice: item.unitPrice,
         subtotal: item.subtotal,
         attributes: item.attributes,
+        customization: item.customization,
       })),
       pricing: order.pricing,
       shipping: order.shipping,

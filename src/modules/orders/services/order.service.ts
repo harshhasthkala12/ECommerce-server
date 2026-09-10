@@ -57,7 +57,9 @@ export class OrderService {
     const ids = [...new Set(dto.items.map((item) => item.productId))];
     const products = await this.products
       .find({ _id: { $in: ids.map((id) => new Types.ObjectId(id)) } })
-      .select('_id name slug images variants pricing status isAvailable')
+      .select(
+        '_id name slug images variants pricing status isAvailable customization',
+      )
       .lean<CheckoutProduct[]>()
       .exec();
     const byId = new Map(
@@ -92,16 +94,13 @@ export class OrderService {
           subtotal,
           discount: 0,
           shippingFee: 0,
-          tax: 0,
           grandTotal: subtotal,
         },
         shipping: dto.shipping,
         billing: dto.billing ?? dto.shipping,
         payment: { method: dto.paymentMethod, status: PaymentStatus.PENDING },
         status: OrderStatus.PENDING,
-        timeline: [
-          { status: OrderStatus.PENDING, timestamp: now, note: 'Order placed' },
-        ],
+        timeline: [{ status: OrderStatus.PENDING, timestamp: now }],
         metadata: dto.metadata ?? {},
       });
       if (user) await this.customers.addOrder(user.customerId, order._id);
@@ -166,6 +165,26 @@ export class OrderService {
         'PRODUCT_UNAVAILABLE',
         HttpStatus.UNPROCESSABLE_ENTITY,
       );
+    const allowed = product.customization ?? {};
+    const requested = input.customization;
+    if (requested?.text !== undefined && allowed.text !== true)
+      throw new ApplicationException(
+        'Text customization is not allowed',
+        'TEXT_CUSTOMIZATION_NOT_ALLOWED',
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    if (requested?.images !== undefined && allowed.images !== true)
+      throw new ApplicationException(
+        'Image customization is not allowed',
+        'IMAGE_CUSTOMIZATION_NOT_ALLOWED',
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      );
+    if (requested?.spotifyLink !== undefined && allowed.spotifyLink !== true)
+      throw new ApplicationException(
+        'Spotify customization is not allowed',
+        'SPOTIFY_CUSTOMIZATION_NOT_ALLOWED',
+        HttpStatus.UNPROCESSABLE_ENTITY,
+      );
     let variant: CheckoutProduct['variants'][number] | undefined;
     if (input.variantId) {
       variant = product.variants.find(
@@ -185,7 +204,6 @@ export class OrderService {
     return {
       productId: product._id,
       variantId: variant?._id,
-      sku: variant?.sku,
       name: variant ? `${product.name} - ${variant.name}` : product.name,
       slug: product.slug,
       imageUrl: variant?.imageUrl ?? this.primaryImageUrl(product.images),
@@ -193,6 +211,7 @@ export class OrderService {
       unitPrice,
       subtotal: this.safeMultiply(unitPrice, input.quantity),
       attributes: variant?.attributes,
+      ...(requested !== undefined ? { customization: requested } : {}),
     };
   }
   private primaryImageUrl(images: Product['images']): string | undefined {

@@ -15,6 +15,7 @@ const product = {
   pricing: 10.25,
   status: PRODUCT_STATUS.ACTIVE,
   isAvailable: true,
+  customization: { text: false, images: false, spotifyLink: false },
 };
 const dto = {
   customer: { name: 'Guest', phone: '+919876543210' },
@@ -85,6 +86,75 @@ describe('OrderService', () => {
     );
     expect((created[0]!.items as Array<{ name: string }>)[0]!.name).toBe('Tea');
   });
+  it('persists and returns customization enabled by the product', async () => {
+    const customization = {
+      text: 'Happy Birthday',
+      images: [
+        'https://firebasestorage.googleapis.com/v0/b/example/custom.png',
+      ],
+      spotifyLink: 'https://open.spotify.com/track/123456',
+    };
+    const context = setup([
+      {
+        ...product,
+        customization: { text: true, images: true, spotifyLink: true },
+      },
+    ]);
+
+    const result = await context.service.create(
+      {
+        ...dto,
+        items: [{ ...dto.items[0]!, customization }],
+      },
+      'idempotency-key-customization',
+    );
+
+    expect(
+      (context.created[0]!.items as Array<{ customization: unknown }>)[0]
+        ?.customization,
+    ).toEqual(customization);
+    expect(
+      (result.order.items as Array<{ customization: unknown }>)[0]
+        ?.customization,
+    ).toEqual(customization);
+  });
+  it.each([
+    [
+      { text: 'Hello' },
+      'TEXT_CUSTOMIZATION_NOT_ALLOWED',
+      'Text customization is not allowed',
+    ],
+    [
+      { images: [] },
+      'IMAGE_CUSTOMIZATION_NOT_ALLOWED',
+      'Image customization is not allowed',
+    ],
+    [
+      { spotifyLink: '' },
+      'SPOTIFY_CUSTOMIZATION_NOT_ALLOWED',
+      'Spotify customization is not allowed',
+    ],
+  ])(
+    'rejects a present customization field disabled by the product',
+    async (customization, errorCode, message) => {
+      const context = setup();
+
+      await expect(
+        context.service.create(
+          {
+            ...dto,
+            items: [{ ...dto.items[0]!, customization }],
+          },
+          `idempotency-key-${errorCode}`,
+        ),
+      ).rejects.toMatchObject({
+        errorCode,
+        status: HttpStatus.UNPROCESSABLE_ENTITY,
+        response: { errorCode, message },
+      });
+      expect(context.repository.create).not.toHaveBeenCalled();
+    },
+  );
   it('fetches multiple products in one query', async () => {
     const second = { ...product, _id: new Types.ObjectId(), name: 'Coffee' };
     const { service, productModel } = setup([product, second]);

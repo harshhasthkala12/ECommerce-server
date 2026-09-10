@@ -310,7 +310,7 @@ Embedded Order documents:
 | --- | --- |
 | OrderCustomer | optional `customerId` ObjectId, `guestPhone`, `guestEmail`; required `customerName` |
 | OrderItem | required ObjectId `productId`; optional ObjectId `variantId`, `sku`, `slug`, `imageUrl`, string-map `attributes`; required `name`, quantity min 1, min-0 `unitPrice`, min-0 `subtotal` |
-| OrderPricing | `currency` default/enum `INR`; required `subtotal` and `grandTotal`; `discount`, `shippingFee`, `tax` default 0 |
+| OrderPricing | `currency` default/enum `INR`; required `subtotal` and `grandTotal`; `discount`, `shippingFee`, |
 | OrderAddress | required `fullName`, `phone`, `addressLine1`, `city`, `state`, `postalCode`, `country`; optional `email`, `addressLine2`, `landmark` |
 | OrderPayment | required method (`cod`, `partial_cod`, `upi`); status default `pending` (`pending`, `paid`, `failed`, `refunded`); optional `transactionId` |
 | OrderTimeline | required status and timestamp; optional note |
@@ -501,7 +501,7 @@ curl -X POST http://localhost:8080/orders \
 ```
 
 ```json
-{"success":true,"timestamp":"2026-08-21T12:00:00.000Z","data":{"order":{"orderNumber":"ORD-20260821-A1B2C3D4E5F6","status":"pending","timeline":[{"status":"pending","timestamp":"2026-08-21T12:00:00.000Z","note":"Order placed"}],"items":[{"productId":"66b1c191e25b504f8f123456","name":"Tea","slug":"tea","quantity":2,"unitPrice":1000,"subtotal":2000}],"pricing":{"currency":"INR","subtotal":2000,"discount":0,"shippingFee":0,"tax":0,"grandTotal":2000},"shipping":{"fullName":"Guest","phone":"+919876543210","addressLine1":"One Street","city":"Delhi","state":"Delhi","postalCode":"110001","country":"IN"},"billing":{"fullName":"Guest","phone":"+919876543210","addressLine1":"One Street","city":"Delhi","state":"Delhi","postalCode":"110001","country":"IN"},"payment":{"method":"cod","status":"pending"},"createdAt":"2026-08-21T12:00:00.000Z","updatedAt":"2026-08-21T12:00:00.000Z"},"accessToken":"43-character-base64url-order-access-token"}}
+{"success":true,"timestamp":"2026-08-21T12:00:00.000Z","data":{"order":{"orderNumber":"ORD-20260821-A1B2C3D4E5F6","status":"pending","timeline":[{"status":"pending","timestamp":"2026-08-21T12:00:00.000Z","note":"Order placed"}],"items":[{"productId":"66b1c191e25b504f8f123456","name":"Tea","slug":"tea","quantity":2,"unitPrice":1000,"subtotal":2000}],"pricing":{"currency":"INR","subtotal":2000,"discount":0,"shippingFee":0,"grandTotal":2000},"shipping":{"fullName":"Guest","phone":"+919876543210","addressLine1":"One Street","city":"Delhi","state":"Delhi","postalCode":"110001","country":"IN"},"billing":{"fullName":"Guest","phone":"+919876543210","addressLine1":"One Street","city":"Delhi","state":"Delhi","postalCode":"110001","country":"IN"},"payment":{"method":"cod","status":"pending"},"createdAt":"2026-08-21T12:00:00.000Z","updatedAt":"2026-08-21T12:00:00.000Z"},"accessToken":"43-character-base64url-order-access-token"}}
 ```
 
 #### `GET /orders`
@@ -654,7 +654,7 @@ Price and snapshot rules:
 3. Variant price overrides base Product `pricing`; otherwise the base price is used.
 4. Prices must convert exactly to a safe integer number of paise. Line totals and the final subtotal must remain safe integers.
 5. Each item stores product/variant IDs plus name, slug, image, SKU, attributes, quantity, unit price, compare-at price, and subtotal. Later catalog changes therefore do not rewrite the order's commercial snapshot.
-6. Current discount, shipping fee, and tax are zero; grand total equals subtotal. No coupon, tax, shipping-rate, or gateway computation exists.
+6. Current discount, shipping fee; grand total equals subtotal. No coupon, shipping-rate, or gateway computation exists.
 7. Billing defaults to a copy of shipping when omitted.
 
 > [!CAUTION]

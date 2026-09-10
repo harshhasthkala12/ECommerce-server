@@ -23,10 +23,14 @@ export interface OrderAddress {
   country: string;
   landmark?: string;
 }
+export interface OrderItemCustomization {
+  text?: string;
+  images?: string[];
+  spotifyLink?: string;
+}
 export interface OrderItem {
   productId: Types.ObjectId;
   variantId?: Types.ObjectId;
-  sku?: string;
   name: string;
   slug?: string;
   imageUrl?: string;
@@ -34,13 +38,13 @@ export interface OrderItem {
   unitPrice: number;
   subtotal: number;
   attributes?: Record<string, string>;
+  customization?: OrderItemCustomization;
 }
 export interface OrderPricing {
   currency: 'INR';
   subtotal: number;
   discount: number;
   shippingFee: number;
-  tax: number;
   grandTotal: number;
 }
 export interface OrderPayment {
@@ -51,5 +55,4 @@ export interface OrderPayment {
 export interface OrderTimeline {
   status: OrderStatus;
   timestamp: Date;
-  note?: string;
 }

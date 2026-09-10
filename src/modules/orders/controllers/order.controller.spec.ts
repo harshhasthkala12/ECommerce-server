@@ -28,6 +28,22 @@ describe('OrderController contract', () => {
     expect(document.paths['/orders']?.post).toBeDefined();
     expect(document.paths['/orders']?.get).toBeDefined();
     expect(document.paths['/orders/{orderNumber}']?.get).toBeDefined();
+    expect(document.components?.schemas).toMatchObject({
+      CreateOrderItemDto: {
+        properties: {
+          customization: {
+            $ref: '#/components/schemas/OrderItemCustomizationDto',
+          },
+        },
+      },
+      OrderItemResponseDto: {
+        properties: {
+          customization: {
+            $ref: '#/components/schemas/OrderItemCustomizationResponseDto',
+          },
+        },
+      },
+    });
   });
   it('rejects an empty cart', () =>
     // Nest exposes the adapter server as `any`; supertest validates it at runtime.
@@ -69,4 +85,33 @@ describe('OrderController contract', () => {
         grandTotal: 1,
       })
       .expect(400));
+  it.each([
+    { spotifyLink: 'https://example.com/track/123456' },
+    { images: ['https://firebase.example/custom.png', 42] },
+  ])('rejects invalid customization input', (customization) =>
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+    request(app.getHttpServer<Server>())
+      .post('/orders')
+      .set('Idempotency-Key', '86b155a8-7ce8-4fb6-81bd-f183caee6478')
+      .send({
+        customer: { name: 'A', phone: '+919876543210' },
+        shipping: {
+          fullName: 'A',
+          phone: '+919876543210',
+          addressLine1: 'Street',
+          city: 'Delhi',
+          state: 'Delhi',
+          postalCode: '110001',
+          country: 'IN',
+        },
+        items: [
+          {
+            productId: '66b1c191e25b504f8f123456',
+            quantity: 1,
+            customization,
+          },
+        ],
+      })
+      .expect(400),
+  );
 });
