@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import { ProductResponseDto } from '../../product/dto/product-response.dto';
 
 export class CategoryImageResponseDto {
@@ -40,7 +40,7 @@ export class CategoryResponseDto {
   parent?: string | null;
 
   @ApiProperty({ type: [String] })
-  ancestors!: string[];
+  children!: string[];
 
   @ApiProperty({ minimum: 0 })
   level!: number;
@@ -55,9 +55,35 @@ export class CategoryResponseDto {
   updatedAt!: Date;
 }
 
-export class CategoryTreeResponseDto extends CategoryResponseDto {
+export class CategoryTreeResponseDto extends OmitType(CategoryResponseDto, [
+  'children',
+] as const) {
   @ApiProperty({ type: () => [CategoryTreeResponseDto] })
   children!: CategoryTreeResponseDto[];
+}
+
+export class CategoryChildResponseDto {
+  @ApiProperty()
+  _id!: string;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty()
+  slug!: string;
+
+  @ApiPropertyOptional({ type: CategoryImageResponseDto })
+  image?: CategoryImageResponseDto;
+
+  @ApiProperty({ minimum: 0 })
+  level!: number;
+}
+
+export class CategoryDetailsResponseDto extends OmitType(CategoryResponseDto, [
+  'children',
+] as const) {
+  @ApiProperty({ type: [CategoryChildResponseDto] })
+  children!: CategoryChildResponseDto[];
 }
 
 export class PaginationMetaResponseDto {
@@ -93,7 +119,10 @@ export class CategoryListApiResponseDto {
   data!: CategoryResponseDto[];
 }
 
-export class CategoryTreeApiResponseDto extends CategoryListApiResponseDto {
+export class CategoryTreeApiResponseDto extends OmitType(
+  CategoryListApiResponseDto,
+  ['data'] as const,
+) {
   @ApiProperty({ type: [CategoryTreeResponseDto] })
   declare data: CategoryTreeResponseDto[];
 }
@@ -107,6 +136,14 @@ export class CategoryDetailApiResponseDto {
 
   @ApiProperty({ type: CategoryResponseDto })
   data!: CategoryResponseDto;
+}
+
+export class CategoryDetailsApiResponseDto extends OmitType(
+  CategoryDetailApiResponseDto,
+  ['data'] as const,
+) {
+  @ApiProperty({ type: CategoryDetailsResponseDto })
+  declare data: CategoryDetailsResponseDto;
 }
 
 export class CategoryProductsApiResponseDto {

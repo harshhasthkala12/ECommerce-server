@@ -73,7 +73,7 @@ export class Category implements CategoryTreeItem {
     ref: 'Category',
     default: [],
   })
-  ancestors!: Types.ObjectId[];
+  children!: Types.ObjectId[];
 
   @Prop({ default: 0, min: 0 })
   level!: number;
@@ -98,10 +98,6 @@ CategorySchema.index(
 CategorySchema.index(
   { parent: 1, isActive: 1 },
   { name: 'category_children_listing' },
-);
-CategorySchema.index(
-  { ancestors: 1, isActive: 1 },
-  { name: 'category_subtree' },
 );
 CategorySchema.index(
   { isActive: 1, level: 1 },

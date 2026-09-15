@@ -17,7 +17,7 @@ export interface CategoryTreeItem {
   image?: CategoryImage;
   seo: CategorySeo;
   parent?: Types.ObjectId | null;
-  ancestors: Types.ObjectId[];
+  children: Types.ObjectId[];
   level: number;
   productCount: number;
   isActive: boolean;

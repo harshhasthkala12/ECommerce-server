@@ -279,7 +279,7 @@ All Product embedded schemas, including variants, specify `_id: false`.
 | `image` | CategoryImage | Optional | Single category image (`url` required when present) |
 | `seo` | CategorySEO | Default object | Optional `title` max 70, optional `description` max 170, keywords default `[]` |
 | `parent` | ObjectId → `Category` or null | Default `null` | Direct parent; null identifies a root |
-| `ancestors` | ObjectId[] → `Category` | Default `[]` | Root-to-parent ancestry used for subtree queries |
+| `children` | ObjectId[] → `Category` | Default `[]` | Stored direct-child relationships used for hierarchy traversal |
 | `level` | Number | Default `0`; min 0 | Tree depth |
 | `productCount` | Number | Default `0`; min 0 | Precomputed listing/dashboard/card count |
 | `isActive` | Boolean | Default `true` | Public visibility |
@@ -434,20 +434,22 @@ Representative Product response data:
 
 ### Category API
 
-Category list/tree/children/detail routes use `max-age=300, s-maxage=900`; the products route uses the Product cache header.
+Category list/tree/children/descendants/detail routes use `max-age=300, s-maxage=900`; the products route uses the Product cache header.
 
 #### `GET /categories`
 
-- Purpose: list all active categories ordered by level then name.
-- Authentication/request body/query: none.
+- Purpose: list active categories ordered by level then name.
+- Query: optional non-negative integer `level` filters the returned categories by depth.
+- Authentication/request body: none.
 - Response: Category array.
 - Errors: standard server/database errors.
 - Example: `curl http://localhost:8080/categories`
 
 #### `GET /categories/tree`
 
-- Purpose: build the active category hierarchy, adding recursive `children` arrays.
-- Authentication/request body/query: none.
+- Purpose: build the active category hierarchy from stored `children` relationships.
+- Query: optional non-negative integer `level` makes categories at that level the roots while retaining their nested children.
+- Authentication/request body: none.
 - Response: root CategoryTreeNode array.
 - Errors: standard server/database errors.
 - Example: `curl http://localhost:8080/categories/tree`
@@ -459,6 +461,22 @@ Category list/tree/children/detail routes use `max-age=300, s-maxage=900`; the p
 - Response: Category array.
 - Errors: `400` invalid slug; `404 CATEGORY_NOT_FOUND`.
 - Example: `curl http://localhost:8080/categories/mens-shoes/children`
+
+#### `GET /categories/:slug/descendants`
+
+- Purpose: list every nested active category below the named category.
+- Path: category slug max 140. No body/query/authentication.
+- Response: Category array ordered by name.
+- Errors: `400` invalid slug; `404 CATEGORY_NOT_FOUND`.
+- Example: `curl http://localhost:8080/categories/gift-for-her/descendants`
+
+#### `GET /categories/:slug/details`
+
+- Purpose: fetch one active category with its direct children populated one level deep.
+- Path: category slug max 140. No body/query/authentication.
+- Response: one Category whose child entries include name, slug, image, and level.
+- Errors: `400` invalid slug; `404 CATEGORY_NOT_FOUND`.
+- Example: `curl http://localhost:8080/categories/gift-for-her/details`
 
 #### `GET /categories/:slug/products`
 
@@ -479,7 +497,7 @@ Category list/tree/children/detail routes use `max-age=300, s-maxage=900`; the p
 Representative Category response data:
 
 ```json
-{"_id":"66b1c191e25b504f8f123450","name":"Shoes","slug":"shoes","description":"All shoes","image":{"url":"https://example.com/shoes.jpg"},"seo":{"title":"Shop Shoes","description":"Browse shoes","keywords":["shoes"]},"parent":null,"ancestors":[],"level":0,"productCount":24,"createdAt":"2026-08-21T12:00:00.000Z","updatedAt":"2026-08-21T12:00:00.000Z"}
+{"_id":"66b1c191e25b504f8f123450","name":"Shoes","slug":"shoes","description":"All shoes","image":{"url":"https://example.com/shoes.jpg"},"seo":{"title":"Shop Shoes","description":"Browse shoes","keywords":["shoes"]},"parent":null,"children":["66b1c191e25b504f8f123451"],"level":0,"productCount":24,"createdAt":"2026-08-21T12:00:00.000Z","updatedAt":"2026-08-21T12:00:00.000Z"}
 ```
 
 ### Orders API
@@ -600,20 +618,20 @@ Catalog behavior:
 
 ```mermaid
 flowchart TD
-    Root[Root: parent = null, ancestors = [], level = 0]
-    Root --> Child[Child: parent = root ID, ancestors = root ID, level = 1]
-    Child --> Grandchild[Grandchild: parent = child ID, ancestors = root + child IDs, level = 2]
+    Root[Root: parent = null, children = child IDs, level = 0]
+    Root --> Child[Child: parent = root ID, children = grandchild IDs, level = 1]
+    Child --> Grandchild[Grandchild: parent = child ID, children = empty, level = 2]
     Request[GET /categories/tree] --> Fetch[Fetch all active categories once]
     Fetch --> Map[Create ID to node map]
-    Map --> Attach[Attach each node to its parent]
+    Map --> Attach[Attach nodes from stored children IDs]
     Attach --> Response[Return roots with recursive children]
-    Subtree[GET /categories/:slug/products] --> IDs[Find root + descendants using ancestors]
+    Subtree[GET /categories/:slug/products] --> IDs[Traverse stored children breadth-first in batches]
     IDs --> Products[One paginated Product query across category IDs]
 ```
 
-- `parent` records direct ownership, `ancestors` supports descendant/subtree lookup, and `level` represents depth. This is an adjacency-list plus ancestor-chain design.
+- `parent` records direct ownership, `children` stores direct descendants, and `level` represents depth.
 - Tree construction does not perform N+1 queries: all active categories are loaded once and linked in memory.
-- Subtree product listing obtains IDs in one distinct query and submits them as a single `$in` Product filter.
+- Descendant traversal batches each breadth level, de-duplicates IDs, and submits the complete active category set as a single `$in` Product filter.
 - `productCount` is stored for category cards/listings/dashboard use and indexed with active state. No automatic count aggregation is implemented in this repository; administrative writes must keep it consistent.
 - Category text indexes exist for name, description, and SEO keywords, but no public Category search endpoint currently uses `$text`.
 
@@ -812,8 +830,7 @@ Known security boundaries:
 | Name | Keys/options | Purpose |
 | --- | --- | --- |
 | `category_slug_unique` | `{ slug: 1 }`, unique | Slug integrity/detail lookup |
-| `category_children_listing` | `{ parent: 1, isActive: 1 }` | Active direct-child queries |
-| `category_subtree` | `{ ancestors: 1, isActive: 1 }` | Active descendant/subtree queries |
+| `category_children_listing` | `{ parent: 1, isActive: 1 }` | Active parent-based listings |
 | `category_tree_listing` | `{ isActive: 1, level: 1 }` | Active tree loading by depth |
 | `category_product_count_listing` | `{ productCount: 1, isActive: 1 }` | Active count-based listing/dashboard queries |
 | `category_text_search` | text on name, description, SEO keywords | Weighted search: name 10, keywords 5, description 2 |

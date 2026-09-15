@@ -27,7 +27,7 @@ describe('CategorySchema', () => {
     expect(Object.keys(CategorySchema.paths).sort()).toEqual(
       [
         '_id',
-        'ancestors',
+        'children',
         'createdAt',
         'description',
         'image',
@@ -62,10 +62,6 @@ describe('CategorySchema', () => {
       parent: 1,
       isActive: 1,
     });
-    expect(indexes.get('category_subtree')).toEqual({
-      ancestors: 1,
-      isActive: 1,
-    });
     expect(indexes.get('category_product_count_listing')).toEqual({
       productCount: 1,
       isActive: 1,
@@ -75,6 +71,6 @@ describe('CategorySchema', () => {
       description: 'text',
       'seo.keywords': 'text',
     });
-    expect(indexes.size).toBe(6);
+    expect(indexes.size).toBe(5);
   });
 });

@@ -8,6 +8,15 @@ export type PublicCategory = Omit<Category, 'isActive'> & {
   _id: Types.ObjectId;
 };
 
+export type PublicCategoryChild = Pick<
+  PublicCategory,
+  '_id' | 'name' | 'slug' | 'image' | 'level'
+>;
+
+export type PublicCategoryWithChildren = Omit<PublicCategory, 'children'> & {
+  children: PublicCategoryChild[];
+};
+
 const PUBLIC_CATEGORY_FIELDS = [
   '_id',
   'name',
@@ -16,7 +25,7 @@ const PUBLIC_CATEGORY_FIELDS = [
   'image',
   'seo',
   'parent',
-  'ancestors',
+  'children',
   'level',
   'productCount',
   'createdAt',
@@ -31,9 +40,12 @@ export class CategoryRepository extends BaseRepository<CategoryDocument> {
     super(categoryModel);
   }
 
-  findPublicCategories(): Promise<PublicCategory[]> {
+  findPublicCategories(level?: number): Promise<PublicCategory[]> {
     return this.model
-      .find({ isActive: true })
+      .find({
+        isActive: true,
+        ...(level === undefined ? {} : { level }),
+      })
       .select(PUBLIC_CATEGORY_FIELDS)
       .sort({ level: 1, name: 1 })
       .lean<PublicCategory[]>()
@@ -48,22 +60,57 @@ export class CategoryRepository extends BaseRepository<CategoryDocument> {
       .exec();
   }
 
-  findPublicChildren(parent: Types.ObjectId): Promise<PublicCategory[]> {
+  findChildrenByIds(ids: Types.ObjectId[]): Promise<PublicCategory[]> {
     return this.model
-      .find({ parent, isActive: true })
+      .find({ _id: { $in: ids }, isActive: true })
       .select(PUBLIC_CATEGORY_FIELDS)
       .sort({ name: 1 })
       .lean<PublicCategory[]>()
       .exec();
   }
 
-  findPublicSubtreeIds(root: Types.ObjectId): Promise<Types.ObjectId[]> {
+  findBySlugWithChildren(
+    slug: string,
+  ): Promise<PublicCategoryWithChildren | null> {
     return this.model
-      .find({
-        isActive: true,
-        $or: [{ _id: root }, { ancestors: root }],
+      .findOne({ slug, isActive: true })
+      .select(PUBLIC_CATEGORY_FIELDS)
+      .populate({
+        path: 'children',
+        select: 'name slug image level',
       })
-      .distinct('_id')
+      .lean<PublicCategoryWithChildren>()
       .exec();
+  }
+
+  async findDescendantIds(rootId: Types.ObjectId): Promise<Types.ObjectId[]> {
+    const visited = new Set<string>();
+    const descendants: Types.ObjectId[] = [];
+    let pending = [rootId];
+
+    while (pending.length > 0) {
+      const batch = pending.filter((id) => {
+        const key = id.toString();
+        if (visited.has(key)) return false;
+        visited.add(key);
+        return true;
+      });
+
+      if (batch.length === 0) break;
+
+      const categories = await this.model
+        .find({ _id: { $in: batch }, isActive: true })
+        .select('_id children')
+        .lean<Array<{ _id: Types.ObjectId; children: Types.ObjectId[] }>>()
+        .exec();
+
+      pending = [];
+      for (const category of categories) {
+        descendants.push(category._id);
+        pending.push(...category.children);
+      }
+    }
+
+    return descendants;
   }
 }
