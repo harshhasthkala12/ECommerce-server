@@ -29,9 +29,11 @@ import {
   ORDER_ACCESS_HEADER,
 } from '../constants/order.constants';
 import { CreateOrderDto } from '../dto/create-order.dto';
+import { ValidateDiscountDto } from '../dto/validate-discount.dto';
 import { OrderQueryDto } from '../dto/order-query.dto';
 import {
   CreateOrderApiResponseDto,
+  DiscountQuoteApiResponseDto,
   OrderApiResponseDto,
   OrderListApiResponseDto,
   OrderErrorResponseDto,
@@ -48,11 +50,23 @@ import type { AuthenticatedUser } from '../../auth/interfaces/authenticated-user
 @Controller('orders')
 export class OrderController {
   constructor(private readonly service: OrderService) {}
+  @Post('validate-discount')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Validate an exact discount code and return signed authoritative rupee pricing',
+  })
+  @ApiOkResponse({ type: DiscountQuoteApiResponseDto })
+  @ApiNotFoundResponse({ type: OrderErrorResponseDto })
+  @ApiUnprocessableEntityResponse({ type: OrderErrorResponseDto })
+  validateDiscount(@Body() dto: ValidateDiscountDto) {
+    return this.service.validateDiscount(dto);
+  }
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary:
-      'Create an order by variant SKU with authoritative snapshots (INR paise)',
+      'Create an order by variant SKU with authoritative snapshots (integer INR rupees)',
   })
   @ApiHeader({
     name: 'Idempotency-Key',
@@ -91,6 +105,7 @@ export class OrderController {
       );
     return this.service.create(dto, key, token, user);
   }
+  
   @Get()
   @ApiOperation({ summary: 'List orders in the supplied guest access scope' })
   @ApiHeader({ name: 'X-Order-Access-Token', required: true })
@@ -101,6 +116,7 @@ export class OrderController {
   ) {
     return this.service.list(token, query);
   }
+
   @Get(':orderNumber')
   @ApiOperation({ summary: 'Get an order only when the token scope matches' })
   @ApiHeader({ name: 'X-Order-Access-Token', required: true })

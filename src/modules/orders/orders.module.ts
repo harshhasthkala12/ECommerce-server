@@ -6,6 +6,7 @@ import { OrderRepository } from './repositories/order.repository';
 import { Order, OrderSchema } from './schemas/order.schema';
 import { OrderAccessService } from './services/order-access.service';
 import { OrderService } from './services/order.service';
+import { OrderDiscountService } from './services/order-discount.service';
 import { CustomersModule } from '../customers/customers.module';
 @Module({
   imports: [
@@ -16,7 +17,12 @@ import { CustomersModule } from '../customers/customers.module';
     ]),
   ],
   controllers: [OrderController],
-  providers: [OrderRepository, OrderAccessService, OrderService],
+  providers: [
+    OrderRepository,
+    OrderAccessService,
+    OrderDiscountService,
+    OrderService,
+  ],
   exports: [OrderService],
 })
 export class OrdersModule {}

@@ -16,6 +16,17 @@ export class OrderMapper {
       timeline: order.timeline,
       items: order.items.map((item) => this.itemToResponse(item)),
       pricing: order.pricing,
+      ...(order.appliedDiscount
+        ? {
+            appliedDiscount: {
+              discountId: order.appliedDiscount.discountId,
+              title: order.appliedDiscount.title,
+              discountMode: order.appliedDiscount.discountMode,
+              discountType: order.appliedDiscount.discountType,
+              value: order.appliedDiscount.value,
+            },
+          }
+        : {}),
       shipping: order.shipping,
       billing: order.billing,
       payment: { method: order.payment.method, status: order.payment.status },

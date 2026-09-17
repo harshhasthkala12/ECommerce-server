@@ -15,8 +15,6 @@ interface EnvironmentVariables {
   MONGODB_WAIT_QUEUE_TIMEOUT_MS: number;
   FRONTEND_URL: string;
   ORDER_ACCESS_SECRET: string;
-  ORDER_SHIPPING_FEE_PAISE: number;
-  ORDER_DISCOUNT_PAISE: number;
   FIREBASE_PROJECT_ID: string;
   FIREBASE_CLIENT_EMAIL: string;
   FIREBASE_PRIVATE_KEY: string;
@@ -46,16 +44,6 @@ const environmentSchema = Joi.object<EnvironmentVariables>({
     .default(5_000),
   FRONTEND_URL: Joi.string().required(),
   ORDER_ACCESS_SECRET: Joi.string().min(32).required(),
-  ORDER_SHIPPING_FEE_PAISE: Joi.number()
-    .integer()
-    .min(0)
-    .max(Number.MAX_SAFE_INTEGER)
-    .default(0),
-  ORDER_DISCOUNT_PAISE: Joi.number()
-    .integer()
-    .min(0)
-    .max(Number.MAX_SAFE_INTEGER)
-    .default(0),
   FIREBASE_PROJECT_ID: Joi.string().required(),
   FIREBASE_CLIENT_EMAIL: Joi.string().email().required(),
   FIREBASE_PRIVATE_KEY: Joi.string().required(),

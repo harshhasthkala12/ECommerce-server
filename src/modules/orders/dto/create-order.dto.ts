@@ -121,6 +121,23 @@ export class CreateOrderItemDto {
   customization?: OrderItemCustomizationDto;
 }
 export class CreateOrderDto {
+  @ApiPropertyOptional({
+    description: 'Exact case-sensitive title of the applied discount',
+  })
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @Transform(originalInput, { toClassOnly: true })
+  @IsString()
+  @Length(1, 200)
+  discountCode?: string;
+
+  @ApiPropertyOptional({
+    description: 'Server-issued quote from POST /orders/validate-discount',
+  })
+  @ValidateIf((_object, value: unknown) => value !== undefined)
+  @Transform(originalInput, { toClassOnly: true })
+  @IsString()
+  @MaxLength(100)
+  discountQuote?: string;
   @ApiProperty({ type: CustomerDto })
   @IsDefined()
   @IsObject()

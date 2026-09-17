@@ -48,11 +48,10 @@ const dto: CreateOrderDto = Object.assign(new CreateOrderDto(), {
 });
 const OrderModel = model<Order>('CheckoutServiceTestOrder', OrderSchema);
 
-function setup(products = [product], shippingFeePaise = 0, discountPaise = 0) {
+function setup(products = [product]) {
   const created: Order[] = [];
   const config = new ConfigService({
     orderAccessSecret: 'unit-test-secret-not-for-production-123456789',
-    orderPricing: { shippingFeePaise, discountPaise },
   });
   const access = new OrderAccessService(config);
   const repository = {
@@ -87,7 +86,7 @@ function setup(products = [product], shippingFeePaise = 0, discountPaise = 0) {
       access,
       customers as never,
       productModel as never,
-      config,
+      { resolve: jest.fn().mockResolvedValue(undefined) } as never,
     ),
     repository,
     productModel,
@@ -117,27 +116,27 @@ describe('OrderService variant-first checkout', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
-  it('converts 599 rupees to 59900 paise once and never duplicates Product fields', async () => {
+  it('preserves integer rupees in storage and responses without duplicating Product fields', async () => {
     const context = setup();
     const response = await context.service.create(dto, key);
     expect(context.created[0]!.pricing).toEqual({
       currency: 'INR',
-      subtotal: 119800,
+      subtotal: 1198,
       shippingFee: 0,
       discount: 0,
-      grandTotal: 119800,
+      grandTotal: 1198,
     });
     expect(response.order.items).toEqual([
       {
         variantSnapshot: {
           sku: variant.sku,
           name: variant.name,
-          price: 59900,
+          price: 599,
           attributes: variant.attributes,
           imageUrl: variant.imageUrl,
         },
         quantity: 2,
-        subtotal: 119800,
+        subtotal: 1198,
         customization: undefined,
       },
     ]);
@@ -205,7 +204,7 @@ describe('OrderService variant-first checkout', () => {
       { customization: first },
       { customization: second },
     ]);
-    expect(context.created[0]!.pricing.grandTotal).toBe(239600);
+    expect(context.created[0]!.pricing.grandTotal).toBe(2396);
     first.text = 'Changed client object';
     expect(context.created[0]!.items[0]).toMatchObject({
       customization: { text: 'Alice' },
@@ -216,7 +215,7 @@ describe('OrderService variant-first checkout', () => {
     const secondVariant = {
       ...variant,
       sku: 'TEA-LARGE',
-      price: 10.25,
+      price: 10,
       name: 'Second',
       attributes: { size: 'Large' },
     };
@@ -225,7 +224,7 @@ describe('OrderService variant-first checkout', () => {
       _id: new Types.ObjectId(),
       variants: [secondVariant],
     };
-    const context = setup([product, second], 500, 100);
+    const context = setup([product, second]);
     await context.service.create(
       {
         ...dto,
@@ -250,10 +249,10 @@ describe('OrderService variant-first checkout', () => {
     });
     expect(context.created[0]!.pricing).toEqual({
       currency: 'INR',
-      subtotal: 61950,
-      shippingFee: 500,
-      discount: 100,
-      grandTotal: 62350,
+      subtotal: 619,
+      shippingFee: 40,
+      discount: 0,
+      grandTotal: 659,
     });
     expect(context.created[0]!.items).toMatchObject([
       { customization: { text: 'A' } },
@@ -393,7 +392,11 @@ describe('OrderService variant-first checkout', () => {
       { ...product, variants: [{ ...variant, price: 0 }] },
     ]);
     await context.service.create(dto, key);
-    expect(context.created[0]!.pricing.grandTotal).toBe(0);
+    expect(context.created[0]!.pricing).toMatchObject({
+      subtotal: 0,
+      shippingFee: 40,
+      grandTotal: 40,
+    });
   });
 
   it('does not reprice or reread catalog on exact replay', async () => {
@@ -486,7 +489,7 @@ describe('OrderService variant-first checkout', () => {
       {
         variantSnapshot: {
           name: variant.name,
-          price: 59900,
+          price: 599,
           attributes: { size: 'Small' },
           imageUrl: variant.imageUrl,
         },
@@ -554,7 +557,7 @@ describe('OrderService variant-first checkout', () => {
     await context.service.create(dto, key);
     expect(context.repository.create).toHaveBeenCalledTimes(2);
     expect(context.created).toHaveLength(1);
-    expect(context.created[0]!.pricing.grandTotal).toBe(119800);
+    expect(context.created[0]!.pricing.grandTotal).toBe(1198);
   });
 
   it('caps public number retries and returns a precise conflict', async () => {

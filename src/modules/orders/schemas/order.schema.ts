@@ -7,6 +7,7 @@ import {
 } from '../enums/order-status.enum';
 import type {
   OrderAddress,
+  AppliedDiscount,
   OrderCustomer,
   OrderItem,
   OrderPayment,
@@ -117,6 +118,25 @@ const Pricing = new MongooseSchema<OrderPricing>(
   },
   { _id: false },
 );
+const DiscountSnapshot = new MongooseSchema<AppliedDiscount>(
+  {
+    discountId: { type: String, required: true },
+    title: { type: String, required: true },
+    discountMode: { type: String, enum: ['FLAT', 'UPTO'], required: true },
+    discountType: {
+      type: String,
+      enum: ['AMOUNT', 'PERCENTAGE'],
+      required: true,
+    },
+    value: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: Number.isSafeInteger,
+    },
+  },
+  { _id: false },
+);
 const Payment = new MongooseSchema<OrderPayment>(
   {
     method: {
@@ -157,6 +177,7 @@ export class Order {
     | import('../interfaces/order.interface').LegacyVariantOrderItem
   >;
   @Prop({ type: Pricing, required: true }) pricing!: OrderPricing;
+  @Prop({ type: DiscountSnapshot }) appliedDiscount?: AppliedDiscount;
   @Prop({ type: Address, required: true }) shipping!: OrderAddress;
   @Prop({ type: Address, required: true }) billing!: OrderAddress;
   @Prop({ type: Payment, required: true }) payment!: OrderPayment;

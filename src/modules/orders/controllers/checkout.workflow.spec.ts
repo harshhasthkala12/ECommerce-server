@@ -15,6 +15,7 @@ import { Order, OrderSchema } from '../schemas/order.schema';
 import { OrderRepository } from '../repositories/order.repository';
 import { OrderAccessService } from '../services/order-access.service';
 import { OrderService } from '../services/order.service';
+import { OrderDiscountService } from '../services/order-discount.service';
 import { OrderController } from './order.controller';
 
 const ProductModel = model<Product>('WorkflowProduct', ProductSchema);
@@ -28,7 +29,6 @@ describe('Guest checkout workflow', () => {
   const key = '86b155a8-7ce8-4fb6-81bd-f183caee6478';
   const config = new ConfigService({
     orderAccessSecret: 'workflow-test-secret-not-for-production-123456789',
-    orderPricing: { shippingFeePaise: 5000, discountPaise: 1000 },
   });
   const repository = {
     findByIdempotency: (accessTokenHash: string, idempotencyKeyHash: string) =>
@@ -91,6 +91,10 @@ describe('Guest checkout workflow', () => {
       providers: [
         OrderService,
         OrderAccessService,
+        {
+          provide: OrderDiscountService,
+          useValue: { resolve: async () => undefined },
+        },
         { provide: ConfigService, useValue: config },
         { provide: OrderRepository, useValue: repository },
         { provide: CustomerService, useValue: { addOrder: jest.fn() } },
@@ -180,7 +184,7 @@ describe('Guest checkout workflow', () => {
         variantSnapshot: {
           sku: 'GIFT',
           name: 'Actual variant',
-          price: 59900,
+          price: 599,
           attributes: { size: 'S' },
         },
         customization: { text: '  Alice  ' },
@@ -192,10 +196,10 @@ describe('Guest checkout workflow', () => {
     );
     expect(firstBody.data.order.pricing).toEqual({
       currency: 'INR',
-      subtotal: 179700,
-      shippingFee: 5000,
-      discount: 1000,
-      grandTotal: 183700,
+      subtotal: 1797,
+      shippingFee: 0,
+      discount: 0,
+      grandTotal: 1797,
     });
     const token = firstBody.data.accessToken;
     expect(token).toBe(new OrderAccessService(config).derive(key));

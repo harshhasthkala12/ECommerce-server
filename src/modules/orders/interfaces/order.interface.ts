@@ -37,7 +37,7 @@ export interface OrderItem {
 export interface OrderVariantSnapshot {
   sku: string;
   name: string;
-  /** Captured unit price in integer INR paise. */
+  /** Captured unit price in integer INR rupees. */
   price: number;
   attributes: Record<string, string>;
   imageUrl?: string;
@@ -72,6 +72,13 @@ export interface OrderPricing {
   discount: number;
   shippingFee: number;
   grandTotal: number;
+}
+export interface AppliedDiscount {
+  discountId: string;
+  title: string;
+  discountMode: 'FLAT' | 'UPTO';
+  discountType: 'AMOUNT' | 'PERCENTAGE';
+  value: number;
 }
 export interface OrderPayment {
   method: PaymentMethod;

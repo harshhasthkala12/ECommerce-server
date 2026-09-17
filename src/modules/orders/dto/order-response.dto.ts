@@ -24,7 +24,7 @@ export class OrderItemCustomizationResponseDto {
 export class OrderVariantSnapshotResponseDto {
   @ApiProperty({ example: 'HHK-267-001' }) sku!: string;
   @ApiProperty() name!: string;
-  @ApiProperty({ description: 'Captured unit price in integer INR paise' })
+  @ApiProperty({ description: 'Captured unit price in integer INR rupees' })
   price!: number;
   @ApiProperty({ type: 'object', additionalProperties: { type: 'string' } })
   attributes!: Record<string, string>;
@@ -60,7 +60,7 @@ export class OrderItemResponseDto {
   variantSnapshot!:
     OrderVariantSnapshotResponseDto | LegacyOrderVariantSnapshotResponseDto;
   @ApiProperty() quantity!: number;
-  @ApiProperty({ description: 'Line total in integer INR paise' })
+  @ApiProperty({ description: 'Line total in integer INR rupees' })
   subtotal!: number;
   @ApiPropertyOptional({ type: OrderItemCustomizationResponseDto })
   customization?: OrderItemCustomizationResponseDto;
@@ -93,17 +93,36 @@ export class LegacyOrderItemResponseDto {
 
 export class OrderPricingResponseDto {
   @ApiProperty({ enum: ['INR'] }) currency!: 'INR';
-  @ApiProperty({ description: 'Integer INR paise' }) subtotal!: number;
-  @ApiProperty({ description: 'Integer INR paise' }) shippingFee!: number;
-  @ApiProperty({ description: 'Integer INR paise' }) discount!: number;
+  @ApiProperty({ description: 'Integer INR rupees' }) subtotal!: number;
+  @ApiProperty({ description: 'Integer INR rupees' }) shippingFee!: number;
+  @ApiProperty({ description: 'Integer INR rupees' }) discount!: number;
   @ApiProperty({
-    description: 'subtotal + shippingFee - discount, integer INR paise',
+    description: 'subtotal + shippingFee - discount, integer INR rupees',
   })
   grandTotal!: number;
 }
 export class OrderPaymentResponseDto {
   @ApiProperty({ enum: PaymentMethod }) method!: PaymentMethod;
   @ApiProperty({ enum: PaymentStatus }) status!: PaymentStatus;
+}
+export class AppliedDiscountResponseDto {
+  @ApiProperty() discountId!: string;
+  @ApiProperty() title!: string;
+  @ApiProperty({ enum: ['FLAT', 'UPTO'] }) discountMode!: 'FLAT' | 'UPTO';
+  @ApiProperty({ enum: ['AMOUNT', 'PERCENTAGE'] }) discountType!:
+    'AMOUNT' | 'PERCENTAGE';
+  @ApiProperty() value!: number;
+}
+export class DiscountQuoteResponseDto {
+  @ApiProperty({ type: OrderPricingResponseDto })
+  pricing!: OrderPricingResponseDto;
+  @ApiProperty({ type: AppliedDiscountResponseDto })
+  appliedDiscount!: AppliedDiscountResponseDto;
+  @ApiProperty({
+    description:
+      'Opaque signed quote to submit unchanged during order creation',
+  })
+  discountQuote!: string;
 }
 export class OrderTimelineResponseDto {
   @ApiProperty({ enum: OrderStatus }) status!: OrderStatus;
@@ -127,6 +146,8 @@ export class OrderResponseDto {
   items!: Array<OrderItemResponseDto | LegacyOrderItemResponseDto>;
   @ApiProperty({ type: OrderPricingResponseDto })
   pricing!: OrderPricingResponseDto;
+  @ApiPropertyOptional({ type: AppliedDiscountResponseDto })
+  appliedDiscount?: AppliedDiscountResponseDto;
   @ApiProperty({ type: AddressDto }) shipping!: AddressDto;
   @ApiProperty({ type: AddressDto }) billing!: AddressDto;
   @ApiProperty({ type: OrderPaymentResponseDto })
@@ -164,6 +185,10 @@ class OrderSuccessEnvelopeDto {
 }
 export class CreateOrderApiResponseDto extends OrderSuccessEnvelopeDto {
   @ApiProperty({ type: CreateOrderResponseDto }) data!: CreateOrderResponseDto;
+}
+export class DiscountQuoteApiResponseDto extends OrderSuccessEnvelopeDto {
+  @ApiProperty({ type: DiscountQuoteResponseDto })
+  data!: DiscountQuoteResponseDto;
 }
 export class OrderApiResponseDto extends OrderSuccessEnvelopeDto {
   @ApiProperty({ type: OrderResponseDto }) data!: OrderResponseDto;

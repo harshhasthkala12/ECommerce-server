@@ -1,5 +1,4 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { isURL } from 'class-validator';
 import { createHash } from 'node:crypto';
@@ -12,7 +11,7 @@ import {
 } from '../../../shared/helpers/pagination.helper';
 import { generateOrderNumber } from '../../../shared/utils/order-number.util';
 import { Product, ProductDocument } from '../../product/schemas/product.schema';
-import { CreateOrderDto } from '../dto/create-order.dto';
+import { CreateOrderDto, CreateOrderItemDto } from '../dto/create-order.dto';
 import { OrderQueryDto } from '../dto/order-query.dto';
 import { OrderStatus, PaymentStatus } from '../enums/order-status.enum';
 import { OrderMapper } from '../mappers/order.mapper';
@@ -23,6 +22,8 @@ import {
 import { OrderRepository } from '../repositories/order.repository';
 import { Order, OrderDocument } from '../schemas/order.schema';
 import { OrderAccessService } from './order-access.service';
+import { OrderDiscountService } from './order-discount.service';
+import { ValidateDiscountDto } from '../dto/validate-discount.dto';
 import type { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 import { CustomerService } from '../../customers/services/customer.service';
 import {
@@ -33,7 +34,7 @@ import {
 import {
   calculateOrderPricing,
   lineSubtotal,
-  variantPriceToPaise,
+  validateVariantPrice,
 } from '../utils/order-pricing.util';
 
 type CheckoutProduct = Pick<
@@ -51,7 +52,7 @@ export class OrderService {
     private readonly customers: CustomerService,
     @InjectModel(Product.name)
     private readonly products: Model<ProductDocument>,
-    private readonly config: ConfigService,
+    private readonly discounts: OrderDiscountService,
   ) {}
 
   async create(
@@ -73,47 +74,13 @@ export class OrderService {
     if (existing)
       return this.replay(existing, requestFingerprint, rawToken, user);
 
-    const skus = [...new Set(dto.items.map((item) => item.variantSku))];
-    const products = await this.products
-      .find({
-        'variants.sku': { $in: skus },
-      })
-      .select('variants status isAvailable customization')
-      .lean<CheckoutProduct[]>()
-      .exec();
-    const bySku = new Map<
-      string,
-      { product: CheckoutProduct; variant: CheckoutVariant }
-    >();
-    for (const product of products) {
-      for (const sku of skus) {
-        const matching = product.variants.filter(
-          (variant) => variant.sku === sku,
-        );
-        if (!matching.length) continue;
-        if (bySku.has(sku) || matching.length > 1) {
-          throw new ApplicationException(
-            'Catalog contains duplicate variant SKUs',
-            'DUPLICATE_VARIANT_SKU',
-            HttpStatus.INTERNAL_SERVER_ERROR,
-          );
-        }
-        // Prefer the active SKU; retain inactive matches only for the existing precise error.
-        const variant =
-          product.variants.find(
-            (variant) => variant.sku === sku && variant.isActive,
-          ) ?? matching[0]!;
-        bySku.set(sku, { product, variant });
-      }
-    }
-    const items = dto.items.map((input) =>
-      this.snapshot(input, bySku.get(input.variantSku)),
-    );
-    const pricing = calculateOrderPricing(
+    const items = await this.resolveItems(dto.items);
+    const discount = await this.discounts.resolve(
+      dto.discountCode,
+      dto.discountQuote,
       items,
-      this.config.getOrThrow<number>('orderPricing.shippingFeePaise'),
-      this.config.getOrThrow<number>('orderPricing.discountPaise'),
     );
+    const pricing = discount?.pricing ?? calculateOrderPricing(items);
     const now = new Date();
     const data: Partial<Order> = {
       accessTokenHash,
@@ -127,6 +94,7 @@ export class OrderService {
       },
       items,
       pricing,
+      ...(discount ? { appliedDiscount: discount.appliedDiscount } : {}),
       shipping: dto.shipping,
       billing: dto.billing ?? dto.shipping,
       payment: { method: dto.paymentMethod, status: PaymentStatus.PENDING },
@@ -174,6 +142,52 @@ export class OrderService {
       'Unable to allocate an order number',
       'ORDER_CREATE_CONFLICT',
       HttpStatus.CONFLICT,
+    );
+  }
+
+  async validateDiscount(dto: ValidateDiscountDto) {
+    return this.discounts.quote(
+      dto.discountCode,
+      dto.checkoutSessionId,
+      await this.resolveItems(dto.items),
+    );
+  }
+
+  private async resolveItems(
+    inputs: CreateOrderItemDto[],
+  ): Promise<OrderItem[]> {
+    const skus = [...new Set(inputs.map((item) => item.variantSku))];
+    const products = await this.products
+      .find({ 'variants.sku': { $in: skus } })
+      .select('variants status isAvailable customization')
+      .lean<CheckoutProduct[]>()
+      .exec();
+    const bySku = new Map<
+      string,
+      { product: CheckoutProduct; variant: CheckoutVariant }
+    >();
+    for (const product of products) {
+      for (const sku of skus) {
+        const matching = product.variants.filter(
+          (variant) => variant.sku === sku,
+        );
+        if (!matching.length) continue;
+        if (bySku.has(sku) || matching.length > 1) {
+          throw new ApplicationException(
+            'Catalog contains duplicate variant SKUs',
+            'DUPLICATE_VARIANT_SKU',
+            HttpStatus.INTERNAL_SERVER_ERROR,
+          );
+        }
+        const variant =
+          product.variants.find(
+            (variant) => variant.sku === sku && variant.isActive,
+          ) ?? matching[0]!;
+        bySku.set(sku, { product, variant });
+      }
+    }
+    return inputs.map((input) =>
+      this.snapshot(input, bySku.get(input.variantSku)),
     );
   }
 
@@ -249,7 +263,7 @@ export class OrderService {
       input.customization,
       product.customization,
     );
-    const price = variantPriceToPaise(variant.price);
+    const price = validateVariantPrice(variant.price);
     return {
       variantSnapshot: {
         sku: variant.sku,
