@@ -15,23 +15,39 @@ export class AuthenticatedCustomerService {
   constructor(
     @InjectModel(Customer.name)
     private readonly customers: Model<CustomerDocument>,
-  ) {}
+  ) { }
 
   async findOrCreate(identity: FirebaseIdentity): Promise<AuthenticatedUser> {
-    const customer = await this.customers
-      .findOneAndUpdate(
-        { firebaseUid: identity.firebaseUid },
-        {
-          $set: { phone: identity.phone },
-          $setOnInsert: {
-            firebaseUid: identity.firebaseUid,
-            name: identity.name,
-            orders: [],
-          },
-        },
-        { new: true, upsert: true, setDefaultsOnInsert: true },
-      )
-      .exec();
+    // 1. First try by Firebase UID
+    let customer = await this.customers.findOne({
+      firebaseUid: identity.firebaseUid,
+    });
+
+    if (!customer) {
+      // 2. Existing customer with same phone? Link it.
+      customer = await this.customers.findOne({
+        phone: identity.phone,
+      });
+
+      if (customer) {
+        customer.firebaseUid = identity.firebaseUid;
+
+        if (identity.name && customer.name !== identity.name) {
+          customer.name = identity.name;
+        }
+
+        await customer.save();
+      } else {
+        // 3. Brand new customer
+        customer = await this.customers.create({
+          firebaseUid: identity.firebaseUid,
+          name: identity.name || 'Customer',
+          phone: identity.phone,
+          orders: [],
+        });
+      }
+    }
+
     return {
       customerId: customer._id.toString(),
       firebaseUid: customer.firebaseUid,

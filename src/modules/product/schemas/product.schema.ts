@@ -46,8 +46,9 @@ export class ProductCustomizationSchema implements ProductCustomization {
   spotifyLink!: boolean;
 }
 
-@Schema({ _id: false })
+@Schema()
 export class ProductVariantSchema implements ProductVariant {
+  _id!: Types.ObjectId;
   @Prop({ required: true, trim: true, uppercase: true })
   sku!: string;
 
@@ -57,8 +58,17 @@ export class ProductVariantSchema implements ProductVariant {
   @Prop({ type: Map, of: String, default: {} })
   attributes!: Record<string, string>;
 
-  @Prop({ min: 0 })
-  price?: number;
+  @Prop({
+    required: true,
+    min: 0,
+    validate: {
+      validator: (value: number) =>
+        Number.isSafeInteger(Math.round(value * 100)) &&
+        Math.abs(value * 100 - Math.round(value * 100)) <= 1e-7,
+      message: 'Variant price must be rupees with at most two decimal places',
+    },
+  })
+  price!: number;
 
   @Prop({ trim: true })
   imageUrl?: string;
@@ -72,6 +82,9 @@ export class ProductVariantSchema implements ProductVariant {
 
   @Prop({ default: true })
   isActive!: boolean;
+
+  @Prop({ default: true })
+  isAvailable!: boolean;
 }
 
 @Schema({ _id: false })
@@ -242,6 +255,11 @@ export class Product implements ProductCatalogItem {
 
 export type ProductDocument = HydratedDocument<Product>;
 export const ProductSchema = SchemaFactory.createForClass(Product);
+
+ProductSchema.index(
+  { 'variants._id': 1 },
+  { unique: true, sparse: true, name: 'product_variant_id_unique' },
+);
 
 ProductSchema.index({ slug: 1 }, { unique: true, name: 'product_slug_unique' });
 ProductSchema.index({ category: 1 }, { name: 'product_category' });

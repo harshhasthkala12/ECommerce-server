@@ -15,6 +15,7 @@ import {
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiHeader,
+  ApiInternalServerErrorResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -30,21 +31,29 @@ import {
 import { CreateOrderDto } from '../dto/create-order.dto';
 import { OrderQueryDto } from '../dto/order-query.dto';
 import {
-  CreateOrderResponseDto,
-  OrderResponseDto,
+  CreateOrderApiResponseDto,
+  OrderApiResponseDto,
+  OrderListApiResponseDto,
+  OrderErrorResponseDto,
 } from '../dto/order-response.dto';
 import { OrderService } from '../services/order.service';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 
 @ApiTags('Orders')
+@ApiBadRequestResponse({ type: OrderErrorResponseDto })
+@ApiUnauthorizedResponse({ type: OrderErrorResponseDto })
+@ApiInternalServerErrorResponse({ type: OrderErrorResponseDto })
 @Public()
 @Controller('orders')
 export class OrderController {
   constructor(private readonly service: OrderService) {}
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Create an order from authoritative product data' })
+  @ApiOperation({
+    summary:
+      'Create an order by variant SKU with authoritative snapshots (INR paise)',
+  })
   @ApiHeader({
     name: 'Idempotency-Key',
     required: true,
@@ -61,11 +70,10 @@ export class OrderController {
     required: false,
     description: 'Reuse a token to add this order to an existing guest scope',
   })
-  @ApiCreatedResponse({ type: CreateOrderResponseDto })
-  @ApiBadRequestResponse()
-  @ApiConflictResponse()
-  @ApiNotFoundResponse()
-  @ApiUnprocessableEntityResponse()
+  @ApiCreatedResponse({ type: CreateOrderApiResponseDto })
+  @ApiConflictResponse({ type: OrderErrorResponseDto })
+  @ApiNotFoundResponse({ type: OrderErrorResponseDto })
+  @ApiUnprocessableEntityResponse({ type: OrderErrorResponseDto })
   create(
     @Body() dto: CreateOrderDto,
     @Headers(IDEMPOTENCY_HEADER) key?: string,
@@ -86,8 +94,7 @@ export class OrderController {
   @Get()
   @ApiOperation({ summary: 'List orders in the supplied guest access scope' })
   @ApiHeader({ name: 'X-Order-Access-Token', required: true })
-  @ApiOkResponse({ description: 'Paginated orders' })
-  @ApiUnauthorizedResponse()
+  @ApiOkResponse({ type: OrderListApiResponseDto })
   list(
     @Headers(ORDER_ACCESS_HEADER) token: string | undefined,
     @Query() query: OrderQueryDto,
@@ -97,9 +104,8 @@ export class OrderController {
   @Get(':orderNumber')
   @ApiOperation({ summary: 'Get an order only when the token scope matches' })
   @ApiHeader({ name: 'X-Order-Access-Token', required: true })
-  @ApiOkResponse({ type: OrderResponseDto })
-  @ApiUnauthorizedResponse()
-  @ApiNotFoundResponse()
+  @ApiOkResponse({ type: OrderApiResponseDto })
+  @ApiNotFoundResponse({ type: OrderErrorResponseDto })
   detail(
     @Param('orderNumber') orderNumber: string,
     @Headers(ORDER_ACCESS_HEADER) token?: string,

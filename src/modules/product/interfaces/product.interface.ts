@@ -19,13 +19,16 @@ export interface ProductCustomization {
 }
 
 export interface ProductVariant {
+  _id?: Types.ObjectId;
   sku: string;
   name: string;
   attributes: Record<string, string>;
-  price?: number;
+  /** Catalog prices are INR major units (rupees). Orders convert once to paise. */
+  price: number;
   imageUrl?: string;
   stockReference?: Types.ObjectId;
   isActive: boolean;
+  isAvailable?: boolean;
 }
 
 export interface ProductSeo {

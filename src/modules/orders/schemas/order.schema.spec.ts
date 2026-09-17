@@ -23,9 +23,28 @@ describe('OrderSchema', () => {
 
     expect(customizationSchema).toBeDefined();
     expect(customizationSchema?.path('text').instance).toBe('String');
-    expect(customizationSchema?.path('images').instance).toBe('Array');
+    expect(customizationSchema?.path('image').instance).toBe('String');
+    expect(customizationSchema?.path('images')).toBeUndefined();
     expect(customizationSchema?.path('spotifyLink').instance).toBe('String');
     expect(customizationSchema?.path('_id')).toBeUndefined();
     expect(itemSchema?.path('customization').options.required).not.toBe(true);
+  });
+  it('stores only a variant snapshot, quantity, subtotal and per-line customization', () => {
+    const itemSchema = OrderSchema.path('items').schema;
+    expect(Object.keys(itemSchema?.paths ?? {})).toEqual([
+      'variantSnapshot',
+      'quantity',
+      'subtotal',
+      'customization',
+    ]);
+    const snapshot = itemSchema?.path('variantSnapshot').schema;
+    expect(
+      Object.keys(snapshot?.paths ?? {}).filter((p) => !p.endsWith('.$*')),
+    ).toEqual(['sku', 'name', 'price', 'attributes', 'imageUrl']);
+    expect(snapshot?.path('sku').instance).toBe('String');
+    expect(snapshot?.path('sku').options.required).toBe(true);
+    expect(snapshot?.path('variantId')).toBeUndefined();
+    expect(snapshot?.path('_id')).toBeUndefined();
+    expect(itemSchema?.path('variantSnapshot').options.required).toBe(true);
   });
 });

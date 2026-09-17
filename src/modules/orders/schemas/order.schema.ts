@@ -12,6 +12,8 @@ import type {
   OrderPayment,
   OrderPricing,
   OrderTimeline,
+  OrderVariantSnapshot,
+  LegacyOrderItem,
 } from '../interfaces/order.interface';
 
 const Address = new MongooseSchema<OrderAddress>(
@@ -41,22 +43,44 @@ const Customer = new MongooseSchema<OrderCustomer>(
 const ItemCustomization = new MongooseSchema(
   {
     text: String,
-    images: [String],
+    image: String,
     spotifyLink: String,
   },
   { _id: false },
 );
 const Item = new MongooseSchema<OrderItem>(
   {
-    productId: { type: MongooseSchema.Types.ObjectId, required: true },
-    variantId: MongooseSchema.Types.ObjectId,
-    name: { type: String, required: true },
-    slug: String,
-    imageUrl: String,
-    quantity: { type: Number, required: true, min: 1 },
-    unitPrice: { type: Number, required: true, min: 0 },
-    subtotal: { type: Number, required: true, min: 0 },
-    attributes: { type: Map, of: String },
+    variantSnapshot: {
+      type: new MongooseSchema<OrderVariantSnapshot>(
+        {
+          sku: { type: String, required: true },
+          name: { type: String, required: true },
+          price: {
+            type: Number,
+            required: true,
+            min: 0,
+            validate: Number.isSafeInteger,
+          },
+          attributes: { type: Map, of: String, required: true },
+          imageUrl: String,
+        },
+        { _id: false },
+      ),
+      required: true,
+    },
+    quantity: {
+      type: Number,
+      required: true,
+      min: 1,
+      max: 100,
+      validate: Number.isInteger,
+    },
+    subtotal: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: Number.isSafeInteger,
+    },
     customization: {
       type: ItemCustomization,
     },
@@ -66,10 +90,30 @@ const Item = new MongooseSchema<OrderItem>(
 const Pricing = new MongooseSchema<OrderPricing>(
   {
     currency: { type: String, enum: ['INR'], default: 'INR' },
-    subtotal: { type: Number, required: true },
-    discount: { type: Number, default: 0 },
-    shippingFee: { type: Number, default: 0 },
-    grandTotal: { type: Number, required: true },
+    subtotal: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: Number.isSafeInteger,
+    },
+    discount: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: Number.isSafeInteger,
+    },
+    shippingFee: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: Number.isSafeInteger,
+    },
+    grandTotal: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: Number.isSafeInteger,
+    },
   },
   { _id: false },
 );
@@ -106,7 +150,12 @@ export class Order {
   @Prop({ required: true, select: false }) idempotencyKeyHash!: string;
   @Prop({ required: true, select: false }) requestFingerprint!: string;
   @Prop({ type: Customer, required: true }) customer!: OrderCustomer;
-  @Prop({ type: [Item], required: true }) items!: OrderItem[];
+  // New writes must pass the variant-only Item schema; lean reads can include legacy records.
+  @Prop({ type: [Item], required: true }) items!: Array<
+    | OrderItem
+    | LegacyOrderItem
+    | import('../interfaces/order.interface').LegacyVariantOrderItem
+  >;
   @Prop({ type: Pricing, required: true }) pricing!: OrderPricing;
   @Prop({ type: Address, required: true }) shipping!: OrderAddress;
   @Prop({ type: Address, required: true }) billing!: OrderAddress;

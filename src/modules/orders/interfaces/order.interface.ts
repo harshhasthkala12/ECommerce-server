@@ -25,10 +25,36 @@ export interface OrderAddress {
 }
 export interface OrderItemCustomization {
   text?: string;
-  images?: string[];
+  image?: string;
   spotifyLink?: string;
 }
 export interface OrderItem {
+  variantSnapshot: OrderVariantSnapshot;
+  quantity: number;
+  subtotal: number;
+  customization?: OrderItemCustomization;
+}
+export interface OrderVariantSnapshot {
+  sku: string;
+  name: string;
+  /** Captured unit price in integer INR paise. */
+  price: number;
+  attributes: Record<string, string>;
+  imageUrl?: string;
+}
+
+/** Read-only ID snapshots created before SKU checkout; no database rewrite required. */
+export interface LegacyVariantOrderItem extends Omit<
+  OrderItem,
+  'variantSnapshot'
+> {
+  variantSnapshot: Omit<OrderVariantSnapshot, 'sku'> & {
+    variantId: Types.ObjectId;
+  };
+}
+
+/** Read-only pre-refactor records; never re-create these from current catalog data. */
+export interface LegacyOrderItem {
   productId: Types.ObjectId;
   variantId?: Types.ObjectId;
   name: string;
@@ -38,7 +64,7 @@ export interface OrderItem {
   unitPrice: number;
   subtotal: number;
   attributes?: Record<string, string>;
-  customization?: OrderItemCustomization;
+  customization?: { text?: string; images?: string[]; spotifyLink?: string };
 }
 export interface OrderPricing {
   currency: 'INR';

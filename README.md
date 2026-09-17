@@ -1,5 +1,7 @@
 # Ecommerce Backend
 
+> Checkout contract update: new Order items require `variantId` and use `variantSnapshot` plus per-item `customization.image`. Catalog variant prices are rupees; saved Order money is paise. See [ORDER_CHECKOUT_MIGRATION.md](ORDER_CHECKOUT_MIGRATION.md) for the current contract, configurable shipping/discounts, required catalog/frontend migration and verification, and [ORDER_CHECKOUT_AUDIT.md](ORDER_CHECKOUT_AUDIT.md) for findings. Order-specific flat-item/productId/images[] examples and tables later in this older general README are pre-refactor references, not valid new-create requests.
+
 Production-oriented NestJS API for a public ecommerce catalog, hierarchical categories, guest and authenticated checkout, Firebase-backed customer identity, wishlists, order lookup, and database health monitoring.
 
 > [!IMPORTANT]

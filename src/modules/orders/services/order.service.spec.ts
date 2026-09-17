@@ -1,23 +1,39 @@
-import { HttpStatus } from '@nestjs/common';
-import { Types } from 'mongoose';
-import { ApplicationException } from '../../../common/exceptions/application.exception';
+import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { model, Types } from 'mongoose';
 import { PRODUCT_STATUS } from '../../../common/constants/product-status.constant';
-import { PaymentMethod } from '../enums/order-status.enum';
+import { CreateOrderDto } from '../dto/create-order.dto';
+import { OrderQueryDto } from '../dto/order-query.dto';
+import { OrderItemCustomization } from '../interfaces/order.interface';
+import { Order, OrderSchema } from '../schemas/order.schema';
+import { OrderAccessService } from './order-access.service';
 import { OrderService } from './order.service';
 
-const productId = new Types.ObjectId();
+const variant = {
+  sku: 'TEA-SMALL',
+  name: 'Small gift',
+  attributes: { size: 'Small' },
+  price: 599,
+  imageUrl: 'https://example.com/variant.jpg',
+  isActive: true,
+  isAvailable: true,
+};
 const product = {
-  _id: productId,
-  name: 'Tea',
+  _id: new Types.ObjectId(),
+  name: 'Unrelated base name',
   slug: 'tea',
-  images: [{ url: 'tea.jpg' }],
-  variants: [],
-  pricing: 10.25,
+  images: [{ url: 'https://example.com/product.jpg', position: 0 }],
+  variants: [variant],
+  pricing: 9999,
   status: PRODUCT_STATUS.ACTIVE,
   isAvailable: true,
-  customization: { text: false, images: false, spotifyLink: false },
+  customization: { text: true, images: true, spotifyLink: true },
 };
-const dto = {
+const key = '86b155a8-7ce8-4fb6-81bd-f183caee6478';
+const image =
+  'https://firebasestorage.googleapis.com/v0/b/example/o/image.png?alt=media&token=abc';
+const spotifyLink = 'https://open.spotify.com/track/123456?si=abc';
+const dto: CreateOrderDto = Object.assign(new CreateOrderDto(), {
   customer: { name: 'Guest', phone: '+919876543210' },
   shipping: {
     fullName: 'Guest',
@@ -28,25 +44,33 @@ const dto = {
     postalCode: '110001',
     country: 'IN',
   },
-  items: [{ productId: productId.toString(), quantity: 2 }],
-  paymentMethod: PaymentMethod.COD,
-};
+  items: [{ variantSku: variant.sku, quantity: 2 }],
+});
+const OrderModel = model<Order>('CheckoutServiceTestOrder', OrderSchema);
 
-function setup(products = [product]) {
-  const created: Array<Record<string, unknown>> = [];
+function setup(products = [product], shippingFeePaise = 0, discountPaise = 0) {
+  const created: Order[] = [];
+  const config = new ConfigService({
+    orderAccessSecret: 'unit-test-secret-not-for-production-123456789',
+    orderPricing: { shippingFeePaise, discountPaise },
+  });
+  const access = new OrderAccessService(config);
   const repository = {
-    findByIdempotency: jest.fn().mockResolvedValue(null),
-    create: jest.fn((value: Record<string, unknown>) => {
-      created.push(value);
-      return Promise.resolve({
-        _id: new Types.ObjectId(),
+    findByIdempotency: jest
+      .fn<Promise<Order | null>, [string, string]>()
+      .mockResolvedValue(null),
+    create: jest.fn(async (value: Partial<Order>) => {
+      const order = new OrderModel({
         ...value,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
+      await order.validate();
+      created.push(order.toObject<Order>({ flattenMaps: true }));
+      return order;
     }),
     list: jest.fn().mockResolvedValue({ items: [], total: 0 }),
-    findAuthorized: jest.fn(),
+    findAuthorized: jest.fn<Promise<Order | null>, [string, string]>(),
   };
   const query = {
     select: jest.fn(),
@@ -56,222 +80,511 @@ function setup(products = [product]) {
   query.select.mockReturnValue(query);
   query.lean.mockReturnValue(query);
   const productModel = { find: jest.fn().mockReturnValue(query) };
-  const access = {
-    derive: jest.fn().mockReturnValue('a'.repeat(43)),
-    hash: jest.fn((value: string) => `hash:${value}`),
-    require: jest.fn((raw: string) => ({ raw, hash: `hash:${raw}` })),
-  };
   const customers = { addOrder: jest.fn().mockResolvedValue(undefined) };
   return {
     service: new OrderService(
       repository as never,
-      access as never,
+      access,
       customers as never,
       productModel as never,
+      config,
     ),
     repository,
     productModel,
     created,
     customers,
+    access,
+  };
+}
+function customized(customization: OrderItemCustomization): CreateOrderDto {
+  return { ...dto, items: [{ ...dto.items[0]!, customization }] };
+}
+function user(customerId = new Types.ObjectId().toString()) {
+  return {
+    customerId,
+    firebaseUid: 'uid-1',
+    phone: '+919876543210',
+    name: 'Customer',
   };
 }
 
-describe('OrderService', () => {
-  it('creates a valid immutable snapshot and exact paise totals', async () => {
-    const { service, created } = setup();
-    const result = await service.create(dto, 'idempotency-key-1');
-    expect(result.accessToken).toHaveLength(43);
-    expect((created[0]!.pricing as { grandTotal: number }).grandTotal).toBe(
-      2050,
-    );
-    expect((created[0]!.items as Array<{ name: string }>)[0]!.name).toBe('Tea');
+describe('OrderService variant-first checkout', () => {
+  let errorLog: jest.SpyInstance;
+  beforeEach(() => {
+    errorLog = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
   });
-  it('persists and returns customization enabled by the product', async () => {
-    const customization = {
-      text: 'Happy Birthday',
-      images: [
-        'https://firebasestorage.googleapis.com/v0/b/example/custom.png',
-      ],
-      spotifyLink: 'https://open.spotify.com/track/123456',
-    };
-    const context = setup([
+  afterEach(() => jest.restoreAllMocks());
+
+  it('converts 599 rupees to 59900 paise once and never duplicates Product fields', async () => {
+    const context = setup();
+    const response = await context.service.create(dto, key);
+    expect(context.created[0]!.pricing).toEqual({
+      currency: 'INR',
+      subtotal: 119800,
+      shippingFee: 0,
+      discount: 0,
+      grandTotal: 119800,
+    });
+    expect(response.order.items).toEqual([
       {
-        ...product,
-        customization: { text: true, images: true, spotifyLink: true },
+        variantSnapshot: {
+          sku: variant.sku,
+          name: variant.name,
+          price: 59900,
+          attributes: variant.attributes,
+          imageUrl: variant.imageUrl,
+        },
+        quantity: 2,
+        subtotal: 119800,
+        customization: undefined,
       },
     ]);
+    for (const field of [
+      'productId',
+      'name',
+      'slug',
+      'unitPrice',
+      'attributes',
+      'imageUrl',
+    ])
+      expect(context.created[0]!.items[0]).not.toHaveProperty(field);
+    expect(response.accessToken).toBe(context.access.derive(key));
+    expect(context.created[0]!.accessTokenHash).toBe(
+      context.access.hash(response.accessToken),
+    );
+    expect(context.created[0]).not.toHaveProperty('accessToken');
+  });
 
-    const result = await context.service.create(
+  it.each([
+    { text: '  Exact text\n♥  ' },
+    { image },
+    { spotifyLink },
+    { text: 'A', image },
+    { text: 'A', spotifyLink },
+    { image, spotifyLink },
+    { text: '  Exact text  ', image, spotifyLink },
+  ])(
+    'stores and returns any supported customization combination: %j',
+    async (customization) => {
+      const context = setup();
+      const result = await context.service.create(
+        customized(customization),
+        key,
+      );
+      expect(context.created[0]!.items[0]).toMatchObject({ customization });
+      expect(result.order.items).toEqual(
+        expect.arrayContaining([expect.objectContaining({ customization })]),
+      );
+    },
+  );
+
+  it('keeps differently customized lines of the same variant separate', async () => {
+    const context = setup();
+    const first = { text: 'Alice', image };
+    const second = { text: 'Bob', spotifyLink };
+    const body = {
+      ...dto,
+      items: [
+        {
+          variantSku: variant.sku,
+          quantity: 1,
+          customization: first,
+        },
+        {
+          variantSku: variant.sku,
+          quantity: 3,
+          customization: second,
+        },
+      ],
+    };
+    const response = await context.service.create(body, key);
+    expect(response.order.items).toHaveLength(2);
+    expect(context.created[0]!.items).toMatchObject([
+      { customization: first },
+      { customization: second },
+    ]);
+    expect(context.created[0]!.pricing.grandTotal).toBe(239600);
+    first.text = 'Changed client object';
+    expect(context.created[0]!.items[0]).toMatchObject({
+      customization: { text: 'Alice' },
+    });
+  });
+
+  it('batches multiple products and keeps independent customizations', async () => {
+    const secondVariant = {
+      ...variant,
+      sku: 'TEA-LARGE',
+      price: 10.25,
+      name: 'Second',
+      attributes: { size: 'Large' },
+    };
+    const second = {
+      ...product,
+      _id: new Types.ObjectId(),
+      variants: [secondVariant],
+    };
+    const context = setup([product, second], 500, 100);
+    await context.service.create(
       {
         ...dto,
-        items: [{ ...dto.items[0]!, customization }],
+        items: [
+          {
+            variantSku: variant.sku,
+            quantity: 1,
+            customization: { text: 'A' },
+          },
+          {
+            variantSku: secondVariant.sku,
+            quantity: 2,
+            customization: { image },
+          },
+        ],
       },
-      'idempotency-key-customization',
+      key,
     );
-
-    expect(
-      (context.created[0]!.items as Array<{ customization: unknown }>)[0]
-        ?.customization,
-    ).toEqual(customization);
-    expect(
-      (result.order.items as Array<{ customization: unknown }>)[0]
-        ?.customization,
-    ).toEqual(customization);
+    expect(context.productModel.find).toHaveBeenCalledTimes(1);
+    expect(context.productModel.find).toHaveBeenCalledWith({
+      'variants.sku': { $in: [variant.sku, secondVariant.sku] },
+    });
+    expect(context.created[0]!.pricing).toEqual({
+      currency: 'INR',
+      subtotal: 61950,
+      shippingFee: 500,
+      discount: 100,
+      grandTotal: 62350,
+    });
+    expect(context.created[0]!.items).toMatchObject([
+      { customization: { text: 'A' } },
+      { customization: { image } },
+    ]);
   });
+
+  it('never substitutes a Product image when a variant image is absent', async () => {
+    const context = setup([
+      { ...product, variants: [{ ...variant, imageUrl: '' }] },
+    ]);
+    await context.service.create(dto, key);
+    expect(context.created[0]!.items[0]).toHaveProperty('variantSnapshot');
+    expect(context.created[0]!.items[0]).not.toHaveProperty(
+      'variantSnapshot.imageUrl',
+    );
+  });
+
+  it('uses the permanent SKU without requiring a variant subdocument ID', async () => {
+    const context = setup();
+    await context.service.create(
+      {
+        ...dto,
+        items: [{ variantSku: variant.sku, quantity: 1 }],
+      },
+      key,
+    );
+    expect(context.created[0]!.items[0]).toMatchObject({
+      variantSnapshot: { sku: variant.sku },
+    });
+    expect(context.created[0]!.items[0]).not.toHaveProperty(
+      'variantSnapshot.variantId',
+    );
+    expect(context.productModel.find).toHaveBeenCalledWith({
+      'variants.sku': { $in: [variant.sku] },
+    });
+  });
+
   it.each([
+    ['Variant not found', 'VARIANT_NOT_FOUND', []],
     [
-      { text: 'Hello' },
-      'TEXT_CUSTOMIZATION_NOT_ALLOWED',
-      'Text customization is not allowed',
+      'Variant inactive',
+      'VARIANT_INACTIVE',
+      [{ ...product, variants: [{ ...variant, isActive: false }] }],
     ],
     [
-      { images: [] },
-      'IMAGE_CUSTOMIZATION_NOT_ALLOWED',
-      'Image customization is not allowed',
+      'Variant unavailable',
+      'VARIANT_UNAVAILABLE',
+      [{ ...product, variants: [{ ...variant, isAvailable: false }] }],
     ],
     [
-      { spotifyLink: '' },
-      'SPOTIFY_CUSTOMIZATION_NOT_ALLOWED',
-      'Spotify customization is not allowed',
+      'Product unavailable',
+      'PRODUCT_UNAVAILABLE',
+      [{ ...product, isAvailable: false }],
+    ],
+    [
+      'Product unavailable',
+      'PRODUCT_UNAVAILABLE',
+      [{ ...product, status: PRODUCT_STATUS.INACTIVE }],
     ],
   ])(
-    'rejects a present customization field disabled by the product',
-    async (customization, errorCode, message) => {
-      const context = setup();
-
-      await expect(
-        context.service.create(
-          {
-            ...dto,
-            items: [{ ...dto.items[0]!, customization }],
-          },
-          `idempotency-key-${errorCode}`,
-        ),
-      ).rejects.toMatchObject({
-        errorCode,
-        status: HttpStatus.UNPROCESSABLE_ENTITY,
-        response: { errorCode, message },
+    'returns precise availability error %s',
+    async (message, errorCode, products) => {
+      const context = setup(products);
+      await expect(context.service.create(dto, key)).rejects.toMatchObject({
+        response: { message, errorCode },
       });
       expect(context.repository.create).not.toHaveBeenCalled();
     },
   );
-  it('fetches multiple products in one query', async () => {
-    const second = { ...product, _id: new Types.ObjectId(), name: 'Coffee' };
-    const { service, productModel } = setup([product, second]);
-    await service.create(
-      {
-        ...dto,
-        items: [
-          { productId: productId.toString(), quantity: 1 },
-          { productId: second._id.toString(), quantity: 1 },
-        ],
-      },
-      'idempotency-key-2',
-    );
-    expect(productModel.find).toHaveBeenCalledTimes(1);
+
+  it('rejects duplicate catalog variant SKUs instead of choosing a Product', async () => {
+    const context = setup([product, { ...product, _id: new Types.ObjectId() }]);
+    await expect(context.service.create(dto, key)).rejects.toMatchObject({
+      errorCode: 'DUPLICATE_VARIANT_SKU',
+      status: 500,
+    });
   });
-  it('links authenticated checkout without changing the guest access response', async () => {
+
+  it.each([{ text: 'Hi' }, { image }, { spotifyLink }])(
+    'rejects unsupported customization: %j',
+    async (customization) => {
+      const context = setup([
+        {
+          ...product,
+          customization: { text: false, images: false, spotifyLink: false },
+        },
+      ]);
+      await expect(
+        context.service.create(customized(customization), key),
+      ).rejects.toMatchObject({
+        errorCode: 'CUSTOMIZATION_NOT_SUPPORTED',
+        status: 422,
+      });
+    },
+  );
+
+  it.each([
+    '',
+    'data:image/png;base64,abc',
+    'blob:https://example.com/id',
+    'http://example.com/image.jpg',
+  ])('rejects a missing upload %s', async (image) => {
     const context = setup();
-    const customerId = new Types.ObjectId().toString();
-    const result = await context.service.create(
-      dto,
-      'idempotency-key-authenticated',
-      undefined,
-      {
-        customerId,
-        firebaseUid: 'uid-1',
-        phone: '+919876543210',
-        name: 'Customer',
-      },
-    );
-    expect(result.accessToken).toHaveLength(43);
-    expect(context.customers.addOrder).toHaveBeenCalledWith(
-      customerId,
-      expect.any(Types.ObjectId),
-    );
-    expect(
-      (context.created[0]!.customer as { customerId: Types.ObjectId })
-        .customerId,
-    ).toEqual(new Types.ObjectId(customerId));
-  });
-  it('rejects a missing product without creating an order', async () => {
-    const { service, repository } = setup([]);
     await expect(
-      service.create(dto, 'idempotency-key-3'),
-    ).rejects.toMatchObject({ status: HttpStatus.NOT_FOUND });
-    expect(repository.create).not.toHaveBeenCalled();
+      context.service.create(customized({ image }), key),
+    ).rejects.toMatchObject({ errorCode: 'IMAGE_UPLOAD_MISSING', status: 400 });
   });
-  it('rejects an inactive or unavailable product', async () => {
-    const { service } = setup([
-      { ...product, status: PRODUCT_STATUS.INACTIVE },
+
+  it.each([
+    '',
+    'https://example.com/track/abc',
+    'https://open.spotify.com/',
+    'https://open.spotify.com/track/abc extra',
+  ])('rejects invalid Spotify link %s', async (spotifyLink) => {
+    const context = setup();
+    await expect(
+      context.service.create(customized({ spotifyLink }), key),
+    ).rejects.toMatchObject({ errorCode: 'INVALID_SPOTIFY_LINK', status: 400 });
+  });
+
+  it.each([undefined, -1, 10.251, NaN, Infinity])(
+    'rejects invalid variant price %s without using base pricing',
+    async (price) => {
+      const context = setup([
+        { ...product, variants: [{ ...variant, price: price as number }] },
+      ]);
+      await expect(context.service.create(dto, key)).rejects.toMatchObject({
+        errorCode: 'INVALID_VARIANT_PRICE',
+        status: 422,
+      });
+    },
+  );
+
+  it('preserves explicit zero variant price', async () => {
+    const context = setup([
+      { ...product, variants: [{ ...variant, price: 0 }] },
     ]);
-    await expect(
-      service.create(dto, 'idempotency-key-4'),
-    ).rejects.toMatchObject({ status: HttpStatus.UNPROCESSABLE_ENTITY });
+    await context.service.create(dto, key);
+    expect(context.created[0]!.pricing.grandTotal).toBe(0);
   });
-  it('returns an exact idempotent replay', async () => {
-    const first = setup();
-    const response = await first.service.create(dto, 'idempotency-key-5');
-    first.repository.findByIdempotency.mockResolvedValue({
-      ...(first.created[0] as object),
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-    const replay = await first.service.create(dto, 'idempotency-key-5');
-    expect(replay.order).toEqual(response.order);
-    expect(first.repository.create).toHaveBeenCalledTimes(1);
-  });
-  it('rejects idempotency key reuse for another payload', async () => {
+
+  it('does not reprice or reread catalog on exact replay', async () => {
     const context = setup();
-    await context.service.create(dto, 'idempotency-key-6');
-    context.repository.findByIdempotency.mockResolvedValue({
-      ...(context.created[0] as object),
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-    await expect(
-      context.service.create(
-        { ...dto, customer: { ...dto.customer, name: 'Other' } },
-        'idempotency-key-6',
-      ),
-    ).rejects.toBeInstanceOf(ApplicationException);
+    const first = await context.service.create(dto, key);
+    context.repository.findByIdempotency.mockResolvedValue(context.created[0]!);
+    const repeated = await context.service.create(dto, key);
+    expect(repeated).toEqual(first);
+    expect(context.repository.create).toHaveBeenCalledTimes(1);
+    expect(context.productModel.find).toHaveBeenCalledTimes(1);
   });
-  it('does not accept frontend price or total fields as calculation inputs', async () => {
-    const { service, created } = setup();
-    await service.create(
+
+  it('replays requests with reordered object keys', async () => {
+    const context = setup();
+    await context.service.create({ ...dto, metadata: { a: 1, b: 2 } }, key);
+    context.repository.findByIdempotency.mockResolvedValue(context.created[0]!);
+    await context.service.create({ ...dto, metadata: { b: 2, a: 1 } }, key);
+    expect(context.repository.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('conflicts on changed customization using same key/scope', async () => {
+    const context = setup();
+    await context.service.create(customized({ text: 'A' }), key);
+    context.repository.findByIdempotency.mockResolvedValue(context.created[0]!);
+    await expect(
+      context.service.create(customized({ text: 'B' }), key),
+    ).rejects.toMatchObject({ errorCode: 'IDEMPOTENCY_CONFLICT', status: 409 });
+  });
+
+  it('recovers a duplicate-key insert race by scoped replay', async () => {
+    const context = setup();
+    const first = await context.service.create(dto, key);
+    context.repository.findByIdempotency
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(context.created[0]!);
+    context.repository.create.mockRejectedValueOnce({ code: 11000 });
+    const repeated = await context.service.create(dto, key);
+    expect(repeated).toEqual(first);
+    expect(context.created).toHaveLength(1);
+  });
+
+  it('preserves conflicting fingerprints during duplicate-key recovery', async () => {
+    const context = setup();
+    await context.service.create(dto, key);
+    context.repository.findByIdempotency
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(context.created[0]!);
+    context.repository.create.mockRejectedValueOnce({ code: 11000 });
+    await expect(
+      context.service.create(customized({ text: 'B' }), key),
+    ).rejects.toMatchObject({ errorCode: 'IDEMPOTENCY_CONFLICT', status: 409 });
+  });
+
+  it('reuses supplied guest token and scopes subsequent orders by its hash', async () => {
+    const context = setup();
+    const token = context.access.derive('existing-scope');
+    const response = await context.service.create(dto, key, token);
+    expect(response.accessToken).toBe(token);
+    expect(context.repository.findByIdempotency).toHaveBeenCalledWith(
+      context.access.hash(token),
+      context.access.hash(key),
+    );
+  });
+
+  it('rejects malformed supplied token before database lookup', async () => {
+    const context = setup();
+    await expect(
+      context.service.create(dto, key, 'invalid'),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(context.repository.findByIdempotency).not.toHaveBeenCalled();
+  });
+
+  it('keeps stored snapshots independent of subsequent catalog edits', async () => {
+    const editable = {
+      ...product,
+      variants: [{ ...variant, attributes: { size: 'Small' } }],
+    };
+    const context = setup([editable]);
+    await context.service.create(customized({ text: 'Captured' }), key);
+    editable.variants[0]!.name = 'New name';
+    editable.variants[0]!.price = 1;
+    editable.variants[0]!.attributes.size = 'Changed';
+    editable.variants[0]!.imageUrl = 'https://example.com/new.jpg';
+    context.repository.findAuthorized.mockResolvedValue(context.created[0]!);
+    const detail = await context.service.detail(
+      context.created[0]!.orderNumber,
+      context.access.derive(key),
+    );
+    expect(detail.items).toMatchObject([
       {
-        ...dto,
-        total: 1,
-        items: [{ ...dto.items[0]!, price: 1 }],
-      } as typeof dto,
-      'idempotency-key-7',
-    );
-    expect((created[0]!.pricing as { grandTotal: number }).grandTotal).toBe(
-      2050,
-    );
+        variantSnapshot: {
+          name: variant.name,
+          price: 59900,
+          attributes: { size: 'Small' },
+          imageUrl: variant.imageUrl,
+        },
+        customization: { text: 'Captured' },
+      },
+    ]);
   });
-  it('scopes order detail by both token hash and order number', async () => {
-    const { service, repository } = setup();
-    repository.findAuthorized.mockResolvedValue(null);
+
+  it('links authenticated checkout and repairs same-owner linkage by replay', async () => {
+    const context = setup();
+    const currentUser = user();
+    await context.service.create(dto, key, undefined, currentUser);
+    expect(context.customers.addOrder).toHaveBeenCalledWith(
+      currentUser.customerId,
+      context.created[0]!._id,
+    );
+    context.repository.findByIdempotency.mockResolvedValue(context.created[0]!);
+    await context.service.create(dto, key, undefined, currentUser);
+    expect(context.customers.addOrder).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not add another Customer history on authenticated replay', async () => {
+    const context = setup();
+    await context.service.create(dto, key, undefined, user());
+    context.repository.findByIdempotency.mockResolvedValue(context.created[0]!);
+    context.customers.addOrder.mockClear();
+    await context.service.create(dto, key, undefined, user());
+    expect(context.customers.addOrder).not.toHaveBeenCalled();
+  });
+
+  it('does not implicitly claim a guest Order during authenticated replay', async () => {
+    const context = setup();
+    await context.service.create(dto, key);
+    context.repository.findByIdempotency.mockResolvedValue(context.created[0]!);
+    await context.service.create(dto, key, undefined, user());
+    expect(context.customers.addOrder).not.toHaveBeenCalled();
+  });
+
+  it('returns persisted checkout success even if optional Customer linkage fails', async () => {
+    const context = setup();
+    context.customers.addOrder.mockRejectedValue(
+      new Error('DB temporarily unavailable'),
+    );
+    const result = await context.service.create(dto, key, undefined, user());
+    expect(result.accessToken).toBe(context.access.derive(key));
+    expect(context.created).toHaveLength(1);
+    expect(errorLog).toHaveBeenCalled();
+  });
+
+  it('reports unexpected insert failure as 500, not an idempotency conflict', async () => {
+    const context = setup();
+    context.repository.create.mockRejectedValue(new Error('DB unavailable'));
+    await expect(context.service.create(dto, key)).rejects.toMatchObject({
+      errorCode: 'ORDER_CREATE_FAILED',
+      status: 500,
+    });
+  });
+
+  it('retries public number collisions without changing scope or pricing', async () => {
+    const context = setup();
+    context.repository.create.mockRejectedValueOnce({
+      code: 11000,
+      keyPattern: { orderNumber: 1 },
+    });
+    await context.service.create(dto, key);
+    expect(context.repository.create).toHaveBeenCalledTimes(2);
+    expect(context.created).toHaveLength(1);
+    expect(context.created[0]!.pricing.grandTotal).toBe(119800);
+  });
+
+  it('caps public number retries and returns a precise conflict', async () => {
+    const context = setup();
+    context.repository.create.mockRejectedValue({
+      code: 11000,
+      keyPattern: { orderNumber: 1 },
+    });
+    await expect(context.service.create(dto, key)).rejects.toMatchObject({
+      errorCode: 'ORDER_CREATE_CONFLICT',
+      status: 409,
+    });
+    expect(context.repository.create).toHaveBeenCalledTimes(3);
+  });
+
+  it('uses token-scoped reads and pagination without Product queries', async () => {
+    const context = setup();
+    const token = context.access.derive(key);
     await expect(
-      service.detail('ORD-20260810-ABCDEF', 'b'.repeat(43)),
-    ).rejects.toMatchObject({ status: HttpStatus.NOT_FOUND });
-    expect(repository.findAuthorized).toHaveBeenCalledWith(
-      'ORD-20260810-ABCDEF',
-      `hash:${'b'.repeat(43)}`,
+      context.service.detail('unknown', token),
+    ).rejects.toMatchObject({ errorCode: 'ORDER_NOT_FOUND' });
+    expect(context.repository.findAuthorized).toHaveBeenCalledWith(
+      'unknown',
+      context.access.hash(token),
     );
-  });
-  it('passes status and pagination only through the validated query contract', async () => {
-    const { service, repository } = setup();
-    const result = await service.list('c'.repeat(43), {
-      page: 2,
-      limit: 5,
-      sort: 'newest',
-    } as never);
-    expect(repository.list).toHaveBeenCalledWith(
-      `hash:${'c'.repeat(43)}`,
-      expect.objectContaining({ page: 2, limit: 5 }),
+    const result = await context.service.list(
+      token,
+      Object.assign(new OrderQueryDto(), { page: 2, limit: 5 }),
     );
-    expect(result.meta.page).toBe(2);
+    expect(result.meta).toMatchObject({ page: 2, limit: 5, totalItems: 0 });
+    expect(context.productModel.find).not.toHaveBeenCalled();
   });
 });

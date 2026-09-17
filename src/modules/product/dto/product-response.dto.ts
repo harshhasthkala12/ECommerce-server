@@ -12,6 +12,8 @@ export class ProductImageResponseDto {
 }
 
 export class ProductVariantResponseDto {
+  @ApiProperty({ description: 'Persistent MongoDB variant ID for checkout' })
+  _id!: string;
   @ApiProperty()
   sku!: string;
 
@@ -21,14 +23,17 @@ export class ProductVariantResponseDto {
   @ApiProperty({ type: 'object', additionalProperties: { type: 'string' } })
   attributes!: Record<string, string>;
 
-  @ApiPropertyOptional({ minimum: 0 })
-  price?: number;
+  @ApiProperty({ minimum: 0, description: 'Price in INR rupees' })
+  price!: number;
 
   @ApiPropertyOptional()
   imageUrl?: string;
 
   @ApiProperty()
   isActive!: boolean;
+
+  @ApiProperty({ default: true })
+  isAvailable!: boolean;
 }
 
 export class ProductAttributeResponseDto {
@@ -106,7 +111,13 @@ export class ProductResponseDto {
   @ApiProperty({ type: ProductCustomizationResponseDto })
   customization!: ProductCustomizationResponseDto;
 
-  @ApiProperty({ minimum: 0, type: Number, example: 149900 })
+  @ApiProperty({
+    minimum: 0,
+    type: Number,
+    example: 1499,
+    description:
+      'Catalog base price in INR rupees; not used by variant-first checkout',
+  })
   pricing!: number;
 
   @ApiProperty({ type: ProductSeoResponseDto })

@@ -61,6 +61,22 @@ describe('ProductSchema', () => {
       'imageUrl',
       'stockReference',
       'isActive',
+      'isAvailable',
+      '_id',
+    ]);
+  });
+  it('provides persistent variant IDs and mandatory variant-only pricing', () => {
+    const variant = ProductSchema.path('variants').schema;
+    expect(variant?.path('_id').instance).toBe('ObjectId');
+    expect(variant?.path('price').options.required).toBe(true);
+    expect(variant?.path('isAvailable').options.default).toBe(true);
+    expect(ProductSchema.indexes()).toContainEqual([
+      { 'variants._id': 1 },
+      expect.objectContaining({
+        name: 'product_variant_id_unique',
+        unique: true,
+        sparse: true,
+      }),
     ]);
   });
 

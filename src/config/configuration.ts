@@ -3,6 +3,7 @@ export interface ApplicationConfig {
   nodeEnv: string;
   frontendOrigins: string[];
   orderAccessSecret: string;
+  orderPricing: { shippingFeePaise: number; discountPaise: number };
   database: {
     uri: string;
     connectTimeoutMs: number;
@@ -26,10 +27,15 @@ export interface ApplicationConfig {
 export default (): ApplicationConfig => ({
   port: Number(process.env.PORT),
   nodeEnv: process.env.NODE_ENV ?? 'development',
-  frontendOrigins: ['https://harshhasthkala--harsh-hasthkala-c2d79.asia-southeast1.hosted.app',
+  frontendOrigins: [
+    'https://harshhasthkala--harsh-hasthkala-c2d79.asia-southeast1.hosted.app',
     'http://localhost:3000',
   ],
   orderAccessSecret: process.env.ORDER_ACCESS_SECRET ?? '',
+  orderPricing: {
+    shippingFeePaise: Number(process.env.ORDER_SHIPPING_FEE_PAISE ?? 0),
+    discountPaise: Number(process.env.ORDER_DISCOUNT_PAISE ?? 0),
+  },
   database: {
     uri: process.env.MONGODB_URI ?? '',
     connectTimeoutMs: Number(process.env.MONGODB_CONNECT_TIMEOUT_MS),
