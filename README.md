@@ -1,8 +1,8 @@
 # Ecommerce Backend
 
-> Checkout contract update: new Order items require `variantId` and use `variantSnapshot` plus per-item `customization.image`. Catalog variant prices are rupees; saved Order money is paise. See [ORDER_CHECKOUT_MIGRATION.md](ORDER_CHECKOUT_MIGRATION.md) for the current contract, configurable shipping/discounts, required catalog/frontend migration and verification, and [ORDER_CHECKOUT_AUDIT.md](ORDER_CHECKOUT_AUDIT.md) for findings. Order-specific flat-item/productId/images[] examples and tables later in this older general README are pre-refactor references, not valid new-create requests.
+> Current checkout uses `variantSku` and integer INR rupees. PhonePe converts the persisted Order total to paise once. See the authoritative [payment guide](docs/payments/PAYMENT_MODULE.md) and [go-live/manual verification checklist](docs/payments/PHONEPE_GO_LIVE_GUIDE.md). Historical checkout migration notes do not override the live DTOs/pricing.
 
-Production-oriented NestJS API for a public ecommerce catalog, hierarchical categories, guest and authenticated checkout, Firebase-backed customer identity, wishlists, order lookup, and database health monitoring.
+Production-oriented NestJS API for a public ecommerce catalog, hierarchical categories, guest and authenticated checkout, Firebase-backed customer identity, wishlists, order lookup, PhonePe checkout with durable reconciliation, and database health monitoring.
 
 > [!IMPORTANT]
 > This document describes the repository as implemented. Product, Category, Health, and guest Order APIs remain public. Customer and Wishlist APIs require a verified Firebase ID token. Guest order access continues to use its independent `X-Order-Access-Token` scope.
@@ -17,7 +17,7 @@ NestJS provides module boundaries, dependency injection, DTO-based validation, g
 flowchart TD
     Web[Customer website, e.g. Next.js] -->|HTTPS JSON| API[NestJS API]
     Web -->|Client-owned cart| Cart[Browser localStorage]
-    Cart -->|Product IDs, variants, quantities| API
+    Cart -->|Variant SKUs, quantities| API
     API --> Catalog[Product and Category modules]
     API --> Checkout[Orders module]
     API --> Auth[Firebase Auth module]
@@ -25,6 +25,10 @@ flowchart TD
     API --> Wishlist[Authenticated Wishlist module]
     Catalog --> Mongo[(MongoDB)]
     Checkout --> Mongo
+    API --> Payments[PhonePe Payments module]
+    Payments --> Checkout
+    Payments --> Mongo
+    Payments --> PhonePe[PhonePe provider]
     Customers --> Mongo
     Wishlist --> Mongo
     API --> Docs[Swagger UI at /docs]
@@ -39,36 +43,36 @@ Current boundaries:
 - There is no backend Cart module. The customer website is expected to keep the cart in browser `localStorage` and submit identifiers and quantities at checkout.
 - The Next.js frontend performs Firebase Phone SMS OTP authentication. The backend verifies Firebase ID tokens only; it has no login/OTP/SMS endpoint.
 - The Product and Category modules expose catalog reads only; no creation or administration endpoints exist.
-- The Orders module supports COD, partial COD, and UPI values in its schema, but no payment gateway integration or payment-management API exists.
+- Orders retains COD, partial COD and UPI values and adds PhonePe. The Payments module exposes guest-authorized initiation/status and authenticated callbacks, with internal durable recovery. Refunds are manual through the PhonePe Merchant Dashboard.
 - Firebase Admin Auth and Storage are initialized once and exported from the isolated Auth module.
 - A separate admin backend is future work.
 
 ## 2. Tech Stack
 
-| Technology | Repository use |
-| --- | --- |
-| Node.js 22 | Docker build/runtime base and server runtime |
-| TypeScript 5 | Strict application language targeting ES2023 with NodeNext modules |
-| NestJS 11 | Modules, controllers, services, dependency injection, lifecycle, pipes, filters, and interceptors |
-| Express platform adapter | HTTP server used by NestJS |
-| MongoDB | Persistent product, category, order, and customer data store |
-| Mongoose 9 / `@nestjs/mongoose` | Schemas, models, indexes, queries, embedded documents, and connection management |
-| Firebase Admin SDK | Firebase ID-token verification and reusable Cloud Storage bucket access |
-| `@nestjs/config` | Global, cached environment configuration |
-| Joi | Startup environment validation and defaults |
-| Swagger / OpenAPI | Interactive documentation at `/docs` |
-| `class-validator` | DTO, path parameter, and query validation |
-| `class-transformer` | Query coercion and request normalization |
-| Helmet | HTTP security headers |
-| Compression | HTTP response compression |
-| CORS | Credential-aware origin allowlist from `FRONTEND_URL` |
-| `@nestjs/throttler` | Global throttler configuration: 100 requests per 60 seconds |
-| RxJS | Request logging and response-envelope interceptors |
-| Node `crypto` | HMAC access-token derivation, SHA-256 hashes, timing-safe comparison, fingerprints, and order-number entropy |
-| Jest / ts-jest | Unit, schema, controller-contract, and utility tests |
-| Supertest | HTTP controller and end-to-end tests |
-| ESLint / Prettier | Static analysis and formatting |
-| Docker | Multi-stage production image running as the non-root `node` user |
+| Technology                      | Repository use                                                                                                     |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Node.js 22                      | Docker build/runtime base and server runtime                                                                       |
+| TypeScript 5                    | Strict application language targeting ES2023 with NodeNext modules                                                 |
+| NestJS 11                       | Modules, controllers, services, dependency injection, lifecycle, pipes, filters, and interceptors                  |
+| Express platform adapter        | HTTP server used by NestJS                                                                                         |
+| MongoDB                         | Persistent product, category, order, and customer data store                                                       |
+| Mongoose 9 / `@nestjs/mongoose` | Schemas, models, indexes, queries, embedded documents, and connection management                                   |
+| Firebase Admin SDK              | Firebase ID-token verification and reusable Cloud Storage bucket access                                            |
+| `@nestjs/config`                | Global, cached environment configuration                                                                           |
+| Joi                             | Startup environment validation and defaults                                                                        |
+| Swagger / OpenAPI               | Interactive documentation at `/docs`                                                                               |
+| `class-validator`               | DTO, path parameter, and query validation                                                                          |
+| `class-transformer`             | Query coercion and request normalization                                                                           |
+| Helmet                          | HTTP security headers                                                                                              |
+| Compression                     | HTTP response compression                                                                                          |
+| CORS                            | Credential-aware hardcoded `frontendOrigins` allowlist in configuration.ts; `FRONTEND_URL` is validated separately |
+| `@nestjs/throttler`             | Global throttler configuration: 100 requests per 60 seconds                                                        |
+| RxJS                            | Request logging and response-envelope interceptors                                                                 |
+| Node `crypto`                   | HMAC access-token derivation, SHA-256 hashes, timing-safe comparison, fingerprints, and order-number entropy       |
+| Jest / ts-jest                  | Unit, schema, controller-contract, and utility tests                                                               |
+| Supertest                       | HTTP controller and end-to-end tests                                                                               |
+| ESLint / Prettier               | Static analysis and formatting                                                                                     |
+| Docker                          | Multi-stage production image running as the non-root `node` user                                                   |
 
 Not installed or implemented: JWT, Passport, Nodemailer, a payment SDK, or Redis/cache storage. `product-cache.constant.ts` defines cache keys and a TTL, but no cache provider consumes them.
 
@@ -93,6 +97,7 @@ Not installed or implemented: JWT, Passport, Nodemailer, a payment SDK, or Redis
 │   │   ├── customers/       # Authenticated minimal profile and linked orders
 │   │   ├── health/          # Application/database health endpoint
 │   │   ├── orders/          # Guest checkout, snapshots, idempotency, access scopes
+│   │   ├── payments/        # PhonePe provider, orchestration, callbacks and maintenance
 │   │   ├── product/         # Public searchable/filterable product catalog
 │   │   └── wishlist/        # Authenticated customer product references
 │   ├── shared/
@@ -114,14 +119,14 @@ Not installed or implemented: JWT, Passport, Nodemailer, a payment SDK, or Redis
 
 Folder ownership rules:
 
-| Folder | Belongs here | Does not belong here |
-| --- | --- | --- |
-| `common` | Cross-cutting HTTP primitives used by multiple modules | Product/order-specific business rules |
-| `config` | Environment parsing, validation, typed config shape | Database queries or feature behavior |
-| `database` | Connection configuration, lifecycle, and connectivity health | Feature schemas or repositories |
-| `modules/<feature>` | A feature's controller, DTOs, service, repository, schema, mapper, constants, and tests | Unrelated feature logic or generic helpers |
-| `shared` | Framework-agnostic reusable helpers and base abstractions | HTTP routes or feature orchestration |
-| `test` | Application-level end-to-end tests and E2E Jest config | Unit tests, which are colocated under `src/**/*.spec.ts` |
+| Folder              | Belongs here                                                                            | Does not belong here                                     |
+| ------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `common`            | Cross-cutting HTTP primitives used by multiple modules                                  | Product/order-specific business rules                    |
+| `config`            | Environment parsing, validation, typed config shape                                     | Database queries or feature behavior                     |
+| `database`          | Connection configuration, lifecycle, and connectivity health                            | Feature schemas or repositories                          |
+| `modules/<feature>` | A feature's controller, DTOs, service, repository, schema, mapper, constants, and tests | Unrelated feature logic or generic helpers               |
+| `shared`            | Framework-agnostic reusable helpers and base abstractions                               | HTTP routes or feature orchestration                     |
+| `test`              | Application-level end-to-end tests and E2E Jest config                                  | Unit tests, which are colocated under `src/**/*.spec.ts` |
 
 ## 4. Module Documentation
 
@@ -153,18 +158,15 @@ Purpose: serve active categories, category hierarchy, children, and products acr
 
 ### Orders Module
 
-Purpose: create and retrieve guest orders without trusting client prices.
+Guest checkout uses variantSku, persisted integer-rupee snapshots, the existing shipping rule and signed discount quotes. OrderController exposes create, validate-discount and guest-scoped list/detail. OrderAccessService derives and validates independent 43-character guest bearer tokens; OrderRepository handles authorized/idempotent lookups and unique replay protection. An optional valid Firebase token links a Customer without replacing guest authorization. OrderMapper hides identity, hashes, metadata and payment transaction details, preserving legacy saved-item response compatibility.
 
-- `OrderController` exposes create, scoped list, and scoped detail routes.
-- `OrderService` validates authoritative product availability, creates immutable line-item snapshots, converts product prices to integer paise, calculates totals, fingerprints requests, and resolves idempotent replays.
-- `OrderAccessService` derives 43-character HMAC-SHA256 base64url guest tokens, hashes tokens and idempotency keys for storage, validates token format, and provides timing-safe hash matching.
-- `OrderRepository` performs scoped/idempotent lookup, paginated token-scoped listing, and persistence.
-- `OrderMapper` excludes customer identity, credential hashes, request fingerprints, metadata, and payment transaction IDs from API responses.
-- The module registers both Order and Product models; it does not call the public Product service because checkout requires internal fields such as `status`.
-- A valid optional Firebase bearer token on checkout links the created Order ObjectId to the authenticated Customer without changing the guest access token workflow.
-- Status: guest checkout/retrieval and authenticated customer history are implemented. No status-transition API, payment processor, fulfillment API, or cancellation endpoint exists.
+The module exports additive methods for authorized payment lookup and guarded PhonePe attempt/paid/failed effects. A conditional paid effect confirms an Order, saves internal transactionId/paidAt and appends one timeline entry. No new Order HTTP contract, fulfillment or cancellation route was added.
 
-The runtime Order mapper also returns `billing`; the current `OrderResponseDto` does not declare that property, so generated Swagger understates the detail/list order shape. The API behavior documented below follows the mapper.
+### Payments Module
+
+PhonePeClientService alone owns provider URLs and uses native fetch; internal TokenService caches Client Credentials OAuth per process with early single-flight refresh. PaymentService reads the saved Order amount, reuses active attempts and shares canonical reconciliation across status, webhook and sweep. Payment/WebhookEvent repositories provide unique reservations, compare-and-set updates, durable markers and receipt leases. SignatureService defaults to SHA; HMAC remains opt-in and unverified. Controllers expose only initiation/status and signed callbacks; the reserved admin controller has no routes.
+
+PaymentOperationsService and the one-shot runner support private external maintenance without a scheduler or public maintenance endpoint. See [architecture, schemas, OAuth, security and operations](docs/payments/PAYMENT_MODULE.md), [rollout and verification](docs/payments/PHONEPE_GO_LIVE_GUIDE.md), and the [generated payment OpenAPI reference](docs/payments/PHONEPE_SWAGGER_REFERENCE.json). Refunds are manual in the Merchant Dashboard and never synchronized automatically.
 
 ### Auth Module
 
@@ -215,7 +217,7 @@ Purpose: report process and MongoDB readiness.
 
 - `ConfigModule` is global and cached.
 - Joi validates every declared environment variable at startup, applies database defaults, and rejects missing or malformed values.
-- `FRONTEND_URL` becomes a comma-separated CORS origin list.
+- `FRONTEND_URL` is validated; the runtime CORS list is hardcoded as `frontendOrigins` in configuration.ts.
 - Escaped `\n` sequences in `FIREBASE_PRIVATE_KEY` become real newlines.
 - Configuration currently has no separate feature module.
 
@@ -232,110 +234,114 @@ Purpose: report process and MongoDB readiness.
 
 ## 5. Database Schemas
 
-All top-level schemas use timestamps and `versionKey: false`. Product `pricing` is constrained to an integer, and checkout interprets it as a major-currency amount and multiplies it by 100 before persisting integer paise in Order snapshots.
+Top-level models use timestamps and `versionKey: false`. Live checkout uses catalog variant safe-integer INR rupee prices and preserves rupees in Order snapshots. PaymentService alone converts the saved Order grandTotal to paise for PhonePe.
 
 ### Product (`products`)
 
-| Field | Type | Required / default | Purpose |
-| --- | --- | --- | --- |
-| `name` | String | Required; trimmed; max 200 | Display name and highest-weight search term |
-| `slug` | String | Required; lowercase/trimmed; max 220 | Unique URL identifier |
-| `shortDescription` | String | Optional; max 500 | Catalog summary and text search |
-| `longDescription` | String | Optional | Detailed copy and text search |
-| `category` | ObjectId → `Category` | Required | Primary catalog category |
-| `images` | ProductImage[] | Default `[]`; max 20 | Ordered product media |
-| `variants` | ProductVariant[] | Default `[]` | SKU/option-specific data |
-| `attributes` | ProductAttribute[] | Default `[]` | Product-level selectable/descriptive attributes |
-| `customization` | ProductCustomization | Default all `false` | Whether text, images, or Spotify link inputs are supported |
-| `pricing` | Number | Required; integer; min 0 | Base product price |
-| `stockReference` | ObjectId → `Inventory` | Optional; `select: false` | Reserved external inventory linkage; target model is not implemented here |
-| `seo` | ProductSEO | Default `{ keywords: [] }` | Search-engine metadata |
-| `status` | `draft \| active \| inactive \| archived` | Required; default `draft` | Publication lifecycle; only active products are public |
-| `tags` | String[] | Default `[]`; max 30 entries | Classification, search, and related-product matching |
-| `ratings` | ProductRating | Default average `0`, distribution `{}` | Aggregate ratings |
-| `reviewCount` | Number | Default `0`; min 0 | Rating sort tie-breaker/count |
-| `isAvailable` | Boolean | Default `true` | Catalog filter and checkout eligibility |
-| `isFeatured` | Boolean | Default `false` | Featured collection membership |
-| `createdAt`, `updatedAt` | Date | Automatic | Audit timestamps |
+| Field                    | Type                                      | Required / default                     | Purpose                                                                   |
+| ------------------------ | ----------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------- |
+| `name`                   | String                                    | Required; trimmed; max 200             | Display name and highest-weight search term                               |
+| `slug`                   | String                                    | Required; lowercase/trimmed; max 220   | Unique URL identifier                                                     |
+| `shortDescription`       | String                                    | Optional; max 500                      | Catalog summary and text search                                           |
+| `longDescription`        | String                                    | Optional                               | Detailed copy and text search                                             |
+| `category`               | ObjectId → `Category`                     | Required                               | Primary catalog category                                                  |
+| `images`                 | ProductImage[]                            | Default `[]`; max 20                   | Ordered product media                                                     |
+| `variants`               | ProductVariant[]                          | Default `[]`                           | SKU/option-specific data                                                  |
+| `attributes`             | ProductAttribute[]                        | Default `[]`                           | Product-level selectable/descriptive attributes                           |
+| `customization`          | ProductCustomization                      | Default all `false`                    | Whether text, images, or Spotify link inputs are supported                |
+| `pricing`                | Number                                    | Required; integer; min 0               | Base product price                                                        |
+| `stockReference`         | ObjectId → `Inventory`                    | Optional; `select: false`              | Reserved external inventory linkage; target model is not implemented here |
+| `seo`                    | ProductSEO                                | Default `{ keywords: [] }`             | Search-engine metadata                                                    |
+| `status`                 | `draft \| active \| inactive \| archived` | Required; default `draft`              | Publication lifecycle; only active products are public                    |
+| `tags`                   | String[]                                  | Default `[]`; max 30 entries           | Classification, search, and related-product matching                      |
+| `ratings`                | ProductRating                             | Default average `0`, distribution `{}` | Aggregate ratings                                                         |
+| `reviewCount`            | Number                                    | Default `0`; min 0                     | Rating sort tie-breaker/count                                             |
+| `isAvailable`            | Boolean                                   | Default `true`                         | Catalog filter and checkout eligibility                                   |
+| `isFeatured`             | Boolean                                   | Default `false`                        | Featured collection membership                                            |
+| `createdAt`, `updatedAt` | Date                                      | Automatic                              | Audit timestamps                                                          |
 
 Embedded Product documents:
 
-| Document | Fields |
-| --- | --- |
-| ProductImage | `url` required; optional `altText`; `position` default 0/min 0; lowest position is the display image |
-| ProductVariant | required uppercase `sku`; required `name`; string map `attributes` default `{}`; optional min-0 `price`; optional `imageUrl`; optional hidden ObjectId `stockReference` → Inventory; `isActive` default true |
-| ProductAttribute | required `name`; required string-array `values` default `[]` |
-| ProductCustomization | booleans `text`, `images`, `spotifyLink`, each default false |
-| ProductSEO | optional `title` max 70, `description` max 170, `canonicalUrl`; `keywords` default `[]` |
-| ProductRating | `average` default 0/range 0–5; numeric map `distribution` default `{}` |
+| Document             | Fields                                                                                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| ProductImage         | `url` required; optional `altText`; `position` default 0/min 0; lowest position is the display image                                                                                                         |
+| ProductVariant       | required uppercase `sku`; required `name`; string map `attributes` default `{}`; optional min-0 `price`; optional `imageUrl`; optional hidden ObjectId `stockReference` → Inventory; `isActive` default true |
+| ProductAttribute     | required `name`; required string-array `values` default `[]`                                                                                                                                                 |
+| ProductCustomization | booleans `text`, `images`, `spotifyLink`, each default false                                                                                                                                                 |
+| ProductSEO           | optional `title` max 70, `description` max 170, `canonicalUrl`; `keywords` default `[]`                                                                                                                      |
+| ProductRating        | `average` default 0/range 0–5; numeric map `distribution` default `{}`                                                                                                                                       |
 
 All Product embedded schemas, including variants, specify `_id: false`.
 
 ### Category (`categories`)
 
-| Field | Type | Required / default | Purpose |
-| --- | --- | --- | --- |
-| `name` | String | Required; trimmed; max 120 | Category display/search name |
-| `slug` | String | Required; lowercase/trimmed; max 140 | Unique URL identifier |
-| `description` | String | Optional; max 1,000 | Category copy and text search |
-| `image` | CategoryImage | Optional | Single category image (`url` required when present) |
-| `seo` | CategorySEO | Default object | Optional `title` max 70, optional `description` max 170, keywords default `[]` |
-| `parent` | ObjectId → `Category` or null | Default `null` | Direct parent; null identifies a root |
-| `children` | ObjectId[] → `Category` | Default `[]` | Stored direct-child relationships used for hierarchy traversal |
-| `level` | Number | Default `0`; min 0 | Tree depth |
-| `productCount` | Number | Default `0`; min 0 | Precomputed listing/dashboard/card count |
-| `isActive` | Boolean | Default `true` | Public visibility |
-| `createdAt`, `updatedAt` | Date | Automatic | Audit timestamps |
+| Field                    | Type                          | Required / default                   | Purpose                                                                        |
+| ------------------------ | ----------------------------- | ------------------------------------ | ------------------------------------------------------------------------------ |
+| `name`                   | String                        | Required; trimmed; max 120           | Category display/search name                                                   |
+| `slug`                   | String                        | Required; lowercase/trimmed; max 140 | Unique URL identifier                                                          |
+| `description`            | String                        | Optional; max 1,000                  | Category copy and text search                                                  |
+| `image`                  | CategoryImage                 | Optional                             | Single category image (`url` required when present)                            |
+| `seo`                    | CategorySEO                   | Default object                       | Optional `title` max 70, optional `description` max 170, keywords default `[]` |
+| `parent`                 | ObjectId → `Category` or null | Default `null`                       | Direct parent; null identifies a root                                          |
+| `children`               | ObjectId[] → `Category`       | Default `[]`                         | Stored direct-child relationships used for hierarchy traversal                 |
+| `level`                  | Number                        | Default `0`; min 0                   | Tree depth                                                                     |
+| `productCount`           | Number                        | Default `0`; min 0                   | Precomputed listing/dashboard/card count                                       |
+| `isActive`               | Boolean                       | Default `true`                       | Public visibility                                                              |
+| `createdAt`, `updatedAt` | Date                          | Automatic                            | Audit timestamps                                                               |
 
 ### Order (`orders`)
 
-| Field | Type | Required / default | Purpose |
-| --- | --- | --- | --- |
-| `orderNumber` | String | Required | Customer-facing `ORD-YYYYMMDD-<12 hex>` identifier |
-| `accessTokenHash` | String | Required; hidden | SHA-256 guest-scope credential hash |
-| `idempotencyKeyHash` | String | Required; hidden | SHA-256 idempotency key hash |
-| `requestFingerprint` | String | Required; hidden | Canonical request SHA-256 for replay conflict detection |
-| `customer` | OrderCustomer | Required | Customer/guest identity snapshot |
-| `items` | OrderItem[] | Required | Immutable product/variant snapshots |
-| `pricing` | OrderPricing | Required | Authoritative integer-paise totals |
-| `shipping` | OrderAddress | Required | Shipping snapshot |
-| `billing` | OrderAddress | Required | Explicit billing address or copied shipping snapshot |
-| `payment` | OrderPayment | Required | Method and status; transaction ID is internal |
-| `status` | OrderStatus | Default `pending` | Order lifecycle state |
-| `timeline` | OrderTimeline[] | Required | Status history; starts with `pending` / `Order placed` |
-| `metadata` | Mixed object | Default `{}` | Optional client metadata accepted by checkout |
-| `createdAt`, `updatedAt` | Date | Automatic | Audit timestamps |
+| Field                    | Type            | Required / default | Purpose                                                               |
+| ------------------------ | --------------- | ------------------ | --------------------------------------------------------------------- |
+| `orderNumber`            | String          | Required           | Customer-facing `ORD-YYYYMMDD-<12 hex>` identifier                    |
+| `accessTokenHash`        | String          | Required; hidden   | SHA-256 guest-scope credential hash                                   |
+| `idempotencyKeyHash`     | String          | Required; hidden   | SHA-256 idempotency key hash                                          |
+| `requestFingerprint`     | String          | Required; hidden   | Canonical request SHA-256 for replay conflict detection               |
+| `customer`               | OrderCustomer   | Required           | Customer/guest identity snapshot                                      |
+| `items`                  | OrderItem[]     | Required           | Immutable product/variant snapshots                                   |
+| `pricing`                | OrderPricing    | Required           | Authoritative integer-rupee totals                                    |
+| `shipping`               | OrderAddress    | Required           | Shipping snapshot                                                     |
+| `billing`                | OrderAddress    | Required           | Explicit billing address or copied shipping snapshot                  |
+| `payment`                | OrderPayment    | Required           | Method/status; transactionId, merchantOrderId and paidAt are internal |
+| `status`                 | OrderStatus     | Default `pending`  | Order lifecycle state                                                 |
+| `timeline`               | OrderTimeline[] | Required           | Status history; starts with pending and timestamp                     |
+| `metadata`               | Mixed object    | Default `{}`       | Optional client metadata accepted by checkout                         |
+| `createdAt`, `updatedAt` | Date            | Automatic          | Audit timestamps                                                      |
 
 Embedded Order documents:
 
-| Document | Fields |
-| --- | --- |
-| OrderCustomer | optional `customerId` ObjectId, `guestPhone`, `guestEmail`; required `customerName` |
-| OrderItem | required ObjectId `productId`; optional ObjectId `variantId`, `sku`, `slug`, `imageUrl`, string-map `attributes`; required `name`, quantity min 1, min-0 `unitPrice`, min-0 `subtotal` |
-| OrderPricing | `currency` default/enum `INR`; required `subtotal` and `grandTotal`; `discount`, `shippingFee`, |
-| OrderAddress | required `fullName`, `phone`, `addressLine1`, `city`, `state`, `postalCode`, `country`; optional `email`, `addressLine2`, `landmark` |
-| OrderPayment | required method (`cod`, `partial_cod`, `upi`); status default `pending` (`pending`, `paid`, `failed`, `refunded`); optional `transactionId` |
-| OrderTimeline | required status and timestamp; optional note |
+| Document      | Fields                                                                                                                                                                            |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OrderCustomer | optional `customerId` ObjectId, `guestPhone`, `guestEmail`; required `customerName`                                                                                               |
+| OrderItem     | Current writes: variantSnapshot (sku/name/price/attributes/optional imageUrl), quantity, subtotal, optional per-item customization; legacy persisted item formats remain readable |
+| OrderPricing  | `currency` default/enum `INR`; required `subtotal` and `grandTotal`; `discount`, `shippingFee`,                                                                                   |
+| OrderAddress  | required `fullName`, `phone`, `addressLine1`, `city`, `state`, `postalCode`, `country`; optional `email`, `addressLine2`, `landmark`                                              |
+| OrderPayment  | Method cod/partial_cod/upi/phonepe; status pending/paid/failed/refunded; internal transactionId, merchantOrderId and paidAt                                                       |
+| OrderTimeline | required status and timestamp; optional note                                                                                                                                      |
 
-Supported order statuses are `pending`, `confirmed`, `shipped`, `delivered`, `cancelled`, `failed`, `returned`, and `refunded`. A transition map exists, but there is no API/service method applying transitions yet.
+Supported order statuses are `pending`, `confirmed`, `shipped`, `delivered`, `cancelled`, `failed`, `returned`, and `refunded`. A transition map exists; guarded PhonePe service methods apply paid transitions without adding Order mutation endpoints.
+
+### Payment and WebhookEvent
+
+The payments collection stores immutable attempt identifiers, saved paise, canonical state, internal provider detail and recovery markers. payment_webhook_events stores deduped authenticated receipts and owner leases. Hidden selection fields are Payment.tokenUrl/lastProviderSnapshot and WebhookEvent.payload/processingOwner; explicit response mappers hide additional internal fields. See the [complete data model and eight indexes](docs/payments/PAYMENT_MODULE.md#data-model).
 
 ### Customer (`customers`)
 
-| Field | Type | Required / default | Purpose |
-| --- | --- | --- | --- |
-| `firebaseUid` | String | Required; trimmed | Unique verified Firebase identity |
-| `name` | String | Required; trimmed | Customer display name |
-| `phone` | String | Required; trimmed | Unique Firebase-verified phone number |
-| `orders` | ObjectId[] → `Order` | Default `[]` | References to authenticated checkouts; no duplicated order data |
-| `createdAt`, `updatedAt` | Date | Automatic | Audit timestamps |
+| Field                    | Type                 | Required / default | Purpose                                                         |
+| ------------------------ | -------------------- | ------------------ | --------------------------------------------------------------- |
+| `firebaseUid`            | String               | Required; trimmed  | Unique verified Firebase identity                               |
+| `name`                   | String               | Required; trimmed  | Customer display name                                           |
+| `phone`                  | String               | Required; trimmed  | Unique Firebase-verified phone number                           |
+| `orders`                 | ObjectId[] → `Order` | Default `[]`       | References to authenticated checkouts; no duplicated order data |
+| `createdAt`, `updatedAt` | Date                 | Automatic          | Audit timestamps                                                |
 
 ### Wishlist (`wishlists`)
 
-| Field | Type | Required / default | Purpose |
-| --- | --- | --- | --- |
-| `customer` | ObjectId → `Customer` | Required | Owner; uniquely indexed |
-| `products` | ObjectId[] → `Product` | Default `[]` | Product references without duplicated catalog data |
-| `createdAt`, `updatedAt` | Date | Automatic | Audit timestamps |
+| Field                    | Type                   | Required / default | Purpose                                            |
+| ------------------------ | ---------------------- | ------------------ | -------------------------------------------------- |
+| `customer`               | ObjectId → `Customer`  | Required           | Owner; uniquely indexed                            |
+| `products`               | ObjectId[] → `Product` | Default `[]`       | Product references without duplicated catalog data |
+| `createdAt`, `updatedAt` | Date                   | Automatic          | Audit timestamps                                   |
 
 There is no OTP schema: Firebase owns phone OTP challenges.
 
@@ -380,7 +386,17 @@ Product, Category, Health, and Orders carry `@Public()` metadata. Public routes 
 - Example: `curl http://localhost:8080/health`
 
 ```json
-{"success":true,"timestamp":"2026-08-21T12:00:00.000Z","data":{"status":"ok","uptime":42.5,"timestamp":"2026-08-21T12:00:00.000Z","environment":"development","database":{"status":"up","responseTimeMs":3}}}
+{
+  "success": true,
+  "timestamp": "2026-08-21T12:00:00.000Z",
+  "data": {
+    "status": "ok",
+    "uptime": 42.5,
+    "timestamp": "2026-08-21T12:00:00.000Z",
+    "environment": "development",
+    "database": { "status": "up", "responseTimeMs": 3 }
+  }
+}
 ```
 
 ### Product API
@@ -431,7 +447,26 @@ All Product routes return active products only and set `Cache-Control: public, m
 Representative Product response data:
 
 ```json
-{"_id":"66b1c191e25b504f8f123456","productId":"AbC123xyz0","name":"Tea","slug":"tea","category":"66b1c191e25b504f8f123450","images":[{"url":"https://example.com/tea.jpg","position":0}],"variants":[],"attributes":[],"customization":{"text":false,"images":false,"spotifyLink":false},"pricing":10,"seo":{"keywords":[]},"tags":[],"ratings":{"average":0,"distribution":{}},"reviewCount":0,"isAvailable":true,"isFeatured":false,"createdAt":"2026-08-21T12:00:00.000Z","updatedAt":"2026-08-21T12:00:00.000Z"}
+{
+  "_id": "66b1c191e25b504f8f123456",
+  "productId": "AbC123xyz0",
+  "name": "Tea",
+  "slug": "tea",
+  "category": "66b1c191e25b504f8f123450",
+  "images": [{ "url": "https://example.com/tea.jpg", "position": 0 }],
+  "variants": [],
+  "attributes": [],
+  "customization": { "text": false, "images": false, "spotifyLink": false },
+  "pricing": 10,
+  "seo": { "keywords": [] },
+  "tags": [],
+  "ratings": { "average": 0, "distribution": {} },
+  "reviewCount": 0,
+  "isAvailable": true,
+  "isFeatured": false,
+  "createdAt": "2026-08-21T12:00:00.000Z",
+  "updatedAt": "2026-08-21T12:00:00.000Z"
+}
 ```
 
 ### Category API
@@ -499,30 +534,37 @@ Category list/tree/children/descendants/detail routes use `max-age=300, s-maxage
 Representative Category response data:
 
 ```json
-{"_id":"66b1c191e25b504f8f123450","name":"Shoes","slug":"shoes","description":"All shoes","image":{"url":"https://example.com/shoes.jpg"},"seo":{"title":"Shop Shoes","description":"Browse shoes","keywords":["shoes"]},"parent":null,"children":["66b1c191e25b504f8f123451"],"level":0,"productCount":24,"createdAt":"2026-08-21T12:00:00.000Z","updatedAt":"2026-08-21T12:00:00.000Z"}
+{
+  "_id": "66b1c191e25b504f8f123450",
+  "name": "Shoes",
+  "slug": "shoes",
+  "description": "All shoes",
+  "image": { "url": "https://example.com/shoes.jpg" },
+  "seo": {
+    "title": "Shop Shoes",
+    "description": "Browse shoes",
+    "keywords": ["shoes"]
+  },
+  "parent": null,
+  "children": ["66b1c191e25b504f8f123451"],
+  "level": 0,
+  "productCount": 24,
+  "createdAt": "2026-08-21T12:00:00.000Z",
+  "updatedAt": "2026-08-21T12:00:00.000Z"
+}
 ```
 
 ### Orders API
 
 #### `POST /orders`
 
-- Purpose: validate product selections and create or replay a guest order.
-- Authentication: remains optional. Required `Idempotency-Key` UUID v4 header; optional `X-Order-Access-Token` reuses a guest scope; optional valid Firebase bearer token additionally links the order to that Customer.
-- Body: required `customer`, `shipping`, and 1–100 `items`; optional `billing`, `paymentMethod`, and `metadata`. Each item contains `productId`, optional `variantId`, and quantity 1–100. Client price/total fields are rejected.
-- Response: `{ order, accessToken }`; persist the token securely because later reads require it.
-- Errors: `400` DTO/header validation; `404 PRODUCT_NOT_FOUND`; `422 PRODUCT_UNAVAILABLE`, `VARIANT_UNAVAILABLE`, `INVALID_PRODUCT_PRICE`, or `ORDER_TOTAL_OUT_OF_RANGE`; `409 IDEMPOTENCY_CONFLICT` or `ORDER_CREATE_FAILED`; `401` for a malformed supplied access token.
-- Example:
+Creates/replays a guest Order. Required Idempotency-Key UUID v4; optional X-Order-Access-Token reuses a guest scope; optional valid Firebase Bearer links a Customer. Required customer, shipping and 1–100 items, each with variantSku and quantity 1–100. Optional customization, billing, paymentMethod (default cod), metadata and existing discountCode/discountQuote. Never send client prices/totals or old productId/variantId checkout fields.
 
-```bash
-curl -X POST http://localhost:8080/orders \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: 86b155a8-7ce8-4fb6-81bd-f183caee6478' \
-  -d '{"customer":{"name":"Guest","phone":"+919876543210"},"shipping":{"fullName":"Guest","phone":"+919876543210","addressLine1":"One Street","city":"Delhi","state":"Delhi","postalCode":"110001","country":"IN"},"items":[{"productId":"66b1c191e25b504f8f123456","quantity":2}],"paymentMethod":"cod"}'
-```
+Returns HTTP 201 with the standard envelope: data.order (integer INR rupees) and data.accessToken. Store the token privately for later Order/payment reads. Missing/malformed idempotency header is 400; absent/unavailable SKU and customization failures follow the live checkout errors; reuse with a different fingerprint conflicts. See the [current complete create-order example](docs/payments/PHONEPE_GO_LIVE_GUIDE.md#sandbox-verification-first-complete-payment).
 
-```json
-{"success":true,"timestamp":"2026-08-21T12:00:00.000Z","data":{"order":{"orderNumber":"ORD-20260821-A1B2C3D4E5F6","status":"pending","timeline":[{"status":"pending","timestamp":"2026-08-21T12:00:00.000Z","note":"Order placed"}],"items":[{"productId":"66b1c191e25b504f8f123456","name":"Tea","slug":"tea","quantity":2,"unitPrice":1000,"subtotal":2000}],"pricing":{"currency":"INR","subtotal":2000,"discount":0,"shippingFee":0,"grandTotal":2000},"shipping":{"fullName":"Guest","phone":"+919876543210","addressLine1":"One Street","city":"Delhi","state":"Delhi","postalCode":"110001","country":"IN"},"billing":{"fullName":"Guest","phone":"+919876543210","addressLine1":"One Street","city":"Delhi","state":"Delhi","postalCode":"110001","country":"IN"},"payment":{"method":"cod","status":"pending"},"createdAt":"2026-08-21T12:00:00.000Z","updatedAt":"2026-08-21T12:00:00.000Z"},"accessToken":"43-character-base64url-order-access-token"}}
-```
+#### `POST /orders/validate-discount`
+
+Existing public signed-quote workflow; use the live Swagger DTO for discountCode, checkoutSessionId and SKU items before submitting a discounted Order. Pricing remains in rupees.
 
 #### `GET /orders`
 
@@ -541,6 +583,16 @@ curl -X POST http://localhost:8080/orders \
 - Response: mapped order without the access token or internal hashes.
 - Errors: `401` absent/malformed token; `404 ORDER_NOT_FOUND` for missing or out-of-scope orders.
 - Example: `curl -H 'X-Order-Access-Token: <token>' http://localhost:8080/orders/ORD-20260821-A1B2C3D4E5F6`
+
+### PhonePe Payment API
+
+| Route                                     | Required authority                          | Success                                                                           |
+| ----------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------- |
+| POST /payments/phonepe/initiate           | X-Order-Access-Token; body only orderNumber | 200 data merchantOrderId/tokenUrl/amount paise/currency/expireAt/state PENDING    |
+| GET /payments/phonepe/status/:orderNumber | X-Order-Access-Token                        | 200 data merchantOrderId/amount/currency/optional expireAt/state; no checkout URL |
+| POST /payments/phonepe/webhook            | Configured SHA signature (recommended)      | 200 data.received after durable receipt; processing can defer                     |
+
+Customer routes are Public but always require the independent guest scope, even with valid Firebase. Only the signed callback handler bypasses Firebase parsing. Invalid signatures write nothing; receipt persistence failure returns 503. The existing ResponseInterceptor supplies one success/timestamp/data envelope. No OAuth, refund, admin or public maintenance route is exposed. See [complete errors, schemas and webhook behavior](docs/payments/PAYMENT_MODULE.md#http-response-contracts-and-authentication).
 
 ### Customer API — Firebase protected
 
@@ -567,7 +619,11 @@ Send `Authorization: Bearer <firebase-id-token>`. The guard creates the Customer
 - Example: `curl -H 'Authorization: Bearer <firebase-id-token>' http://localhost:8080/customers/me/orders`
 
 ```json
-{"success":true,"timestamp":"2026-08-21T12:00:00.000Z","data":{"name":"Asha Rao","phone":"+919876543210"}}
+{
+  "success": true,
+  "timestamp": "2026-08-21T12:00:00.000Z",
+  "data": { "name": "Asha Rao", "phone": "+919876543210" }
+}
 ```
 
 ### Wishlist API — Firebase protected
@@ -641,44 +697,9 @@ flowchart TD
 
 ### Guest checkout
 
-```mermaid
-sequenceDiagram
-    participant Browser as Browser localStorage cart
-    participant API as POST /orders
-    participant Access as OrderAccessService
-    participant Products as Product model
-    participant Orders as Order repository
-    Browser->>API: customer + address + product/variant IDs + quantities<br/>Idempotency-Key [and optional access token]
-    API->>API: DTO whitelist and validation
-    API->>Access: derive or validate guest token; hash token/key
-    API->>Orders: lookup scope + idempotency hash
-    alt Existing same fingerprint
-        Orders-->>API: stored order
-        API-->>Browser: exact replay + same token
-    else New request
-        API->>Products: one query for all unique product IDs
-        Products-->>API: authoritative prices/status/variants
-        API->>API: validate active/available variants<br/>snapshot fields and calculate paise totals
-        API->>Orders: persist order and pending timeline
-        Orders-->>API: saved order
-        API-->>Browser: sanitized order + guest access token
-    end
-```
+The frontend owns its cart and submits variantSku/quantities and required customization. Orders queries variants by SKU, rejects duplicate/absent/unavailable selections, stores variantSnapshot/per-item customization and uses persisted catalog safe-integer rupee prices. Shipping is 40 rupees below pre-discount subtotal 999, otherwise zero; discount resolution uses the existing server-issued signed quote. Billing defaults to shipping. Client totals/prices are rejected. PhonePe uses the saved grandTotal converted to paise once and never recalculates checkout pricing.
 
-The frontend cart is not persisted by this backend. It supplies only product IDs, optional variant IDs, and quantities. The global whitelist rejects client-supplied totals/prices, and checkout selects product pricing directly from MongoDB.
-
-Price and snapshot rules:
-
-1. All unique products are fetched in one MongoDB query.
-2. Missing products fail with `404`; inactive/unavailable products or variants fail with `422`.
-3. Variant price overrides base Product `pricing`; otherwise the base price is used.
-4. Prices must convert exactly to a safe integer number of paise. Line totals and the final subtotal must remain safe integers.
-5. Each item stores product/variant IDs plus name, slug, image, SKU, attributes, quantity, unit price, compare-at price, and subtotal. Later catalog changes therefore do not rewrite the order's commercial snapshot.
-6. Current discount, shipping fee; grand total equals subtotal. No coupon, shipping-rate, or gateway computation exists.
-7. Billing defaults to a copy of shipping when omitted.
-
-> [!CAUTION]
-> The current Product variant schema disables embedded `_id` values, while checkout accepts `variantId` and resolves variants by `_id`. Newly persisted variants therefore cannot satisfy variant-ID checkout unless their data contains IDs through another mechanism. Treat variant checkout as a current implementation gap to resolve before production use.
+The browser initiates a phonepe Order through the payment endpoint, opens its private checkout URL and polls authorized server status after return. A redirect alone proves nothing. Poll, signed callback and internal maintenance share one canonical reconciliation engine; valid completion atomically confirms and marks the Order paid once. Unknown provider outcomes retain a reservation for recovery.
 
 Idempotency and access:
 
@@ -756,26 +777,36 @@ No global URL prefix is configured, so paths begin directly with `/products`, `/
 
 Copy `.env.example` to `.env`. Joi validation runs before application startup.
 
-| Variable | Required | Default / example | Purpose |
-| --- | --- | --- | --- |
-| `PORT` | Yes | `8080` | HTTP listen port |
-| `NODE_ENV` | Yes | `development` | Must be `development`, `test`, or `production`; controls Mongoose `autoIndex` |
-| `MONGODB_URI` | Yes | `mongodb+srv://username:password@cluster.example.mongodb.net/store` | MongoDB connection URI |
-| `MONGODB_CONNECT_TIMEOUT_MS` | No | `10000` | Initial connection timeout |
-| `MONGODB_SOCKET_TIMEOUT_MS` | No | `45000` | Socket inactivity timeout |
-| `MONGODB_SERVER_SELECTION_TIMEOUT_MS` | No | `10000` | MongoDB server selection timeout |
-| `MONGODB_RETRY_ATTEMPTS` | No | `5` | Nest Mongoose connection retry count; may be `0` |
-| `MONGODB_RETRY_DELAY_MS` | No | `2000` | Delay between connection retries |
-| `MONGODB_MIN_POOL_SIZE` | No | `0` | Minimum MongoDB connection pool size |
-| `MONGODB_MAX_POOL_SIZE` | No | `10` | Maximum MongoDB connection pool size |
-| `MONGODB_MAX_IDLE_TIME_MS` | No | `60000` | Maximum pooled connection idle time |
-| `MONGODB_WAIT_QUEUE_TIMEOUT_MS` | No | `5000` | Maximum wait for a pooled connection |
-| `FRONTEND_URL` | Yes | `http://localhost:3000` | Comma-separated exact CORS origins; credentials are enabled |
-| `ORDER_ACCESS_SECRET` | Yes | At least 32 random characters | HMAC secret used to derive guest order access tokens |
-| `FIREBASE_PROJECT_ID` | Yes | `your-project-id` | Firebase Admin project ID |
-| `FIREBASE_CLIENT_EMAIL` | Yes | `firebase-adminsdk@example.iam.gserviceaccount.com` | Firebase service-account email |
-| `FIREBASE_PRIVATE_KEY` | Yes | PEM string with escaped `\n` | Firebase service-account key; escaped newlines are normalized |
-| `FIREBASE_STORAGE_BUCKET` | Yes | `your-project-id.firebasestorage.app` | Default Firebase Storage bucket |
+| Variable                                               | Required     | Default / example                                                   | Purpose                                                                       |
+| ------------------------------------------------------ | ------------ | ------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `PORT`                                                 | Yes          | `8080`                                                              | HTTP listen port                                                              |
+| `NODE_ENV`                                             | Yes          | `development`                                                       | Must be `development`, `test`, or `production`; controls Mongoose `autoIndex` |
+| `MONGODB_URI`                                          | Yes          | `mongodb+srv://username:password@cluster.example.mongodb.net/store` | MongoDB connection URI                                                        |
+| `MONGODB_CONNECT_TIMEOUT_MS`                           | No           | `10000`                                                             | Initial connection timeout                                                    |
+| `MONGODB_SOCKET_TIMEOUT_MS`                            | No           | `45000`                                                             | Socket inactivity timeout                                                     |
+| `MONGODB_SERVER_SELECTION_TIMEOUT_MS`                  | No           | `10000`                                                             | MongoDB server selection timeout                                              |
+| `MONGODB_RETRY_ATTEMPTS`                               | No           | `5`                                                                 | Nest Mongoose connection retry count; may be `0`                              |
+| `MONGODB_RETRY_DELAY_MS`                               | No           | `2000`                                                              | Delay between connection retries                                              |
+| `MONGODB_MIN_POOL_SIZE`                                | No           | `0`                                                                 | Minimum MongoDB connection pool size                                          |
+| `MONGODB_MAX_POOL_SIZE`                                | No           | `10`                                                                | Maximum MongoDB connection pool size                                          |
+| `MONGODB_MAX_IDLE_TIME_MS`                             | No           | `60000`                                                             | Maximum pooled connection idle time                                           |
+| `MONGODB_WAIT_QUEUE_TIMEOUT_MS`                        | No           | `5000`                                                              | Maximum wait for a pooled connection                                          |
+| `FRONTEND_URL`                                         | Yes          | `http://localhost:3000`                                             | Validated setting; actual CORS list is hardcoded in configuration.ts          |
+| `ORDER_ACCESS_SECRET`                                  | Yes          | At least 32 random characters                                       | HMAC secret used to derive guest order access tokens                          |
+| `FIREBASE_PROJECT_ID`                                  | Yes          | `your-project-id`                                                   | Firebase Admin project ID                                                     |
+| `FIREBASE_CLIENT_EMAIL`                                | Yes          | `firebase-adminsdk@example.iam.gserviceaccount.com`                 | Firebase service-account email                                                |
+| `FIREBASE_PRIVATE_KEY`                                 | Yes          | PEM string with escaped `\n`                                        | Firebase service-account key; escaped newlines are normalized                 |
+| `FIREBASE_STORAGE_BUCKET`                              | Yes          | `your-project-id.firebasestorage.app`                               | Default Firebase Storage bucket                                               |
+| `PHONEPE_ENV`                                          | Yes          | sandbox                                                             | sandbox or production provider; independent of NODE_ENV                       |
+| `PHONEPE_CLIENT_ID`, `PHONEPE_CLIENT_SECRET`           | Yes          | Merchant-issued credentials                                         | Internal OAuth; nonblank, never logged                                        |
+| `PHONEPE_CLIENT_VERSION`                               | No           | 1                                                                   | Positive-integer string matching issued version                               |
+| `PHONEPE_WEBHOOK_AUTH_MODE`                            | No           | sha                                                                 | Keep SHA; HMAC remains unverified                                             |
+| `PHONEPE_WEBHOOK_USERNAME`, `PHONEPE_WEBHOOK_PASSWORD` | In sha mode  | Managed secrets                                                     | Nonblank; password min 16                                                     |
+| `PHONEPE_WEBHOOK_KEY_ID`, `PHONEPE_WEBHOOK_SECRET`     | In hmac mode | Disabled by default                                                 | Key ID max 128; enable only after genuine sample verification                 |
+| `PHONEPE_REDIRECT_URL_BASE`                            | Yes          | Frontend HTTPS status page                                          | HTTPS except development+sandbox; no URL userinfo                             |
+| `PHONEPE_PAYMENT_EXPIRY_SECONDS`                       | No           | 900                                                                 | Integer 300–3600                                                              |
+| `PHONEPE_HTTP_TIMEOUT_MS`                              | No           | 15000                                                               | Integer 1–60000 ms per request                                                |
+| `PHONEPE_MAX_ATTEMPTS`                                 | No           | 5                                                                   | Integer 1–1000                                                                |
 
 Do not commit `.env`. Use independently managed secrets in production, especially for MongoDB credentials, the order HMAC secret, and Firebase service-account material.
 
@@ -792,7 +823,8 @@ Implemented controls:
 - A configured global throttler policy of 100 requests per 60 seconds.
 - Server-authoritative checkout pricing and availability checks.
 - Maximum 100 order items and quantity 100 per line.
-- Safe-integer paise conversion and overflow checks.
+- Safe-integer rupee checkout and PhonePe paise conversion/overflow checks.
+- Guest-authorized payments, handler-specific Firebase callback exemption, raw Buffer signature verification, canonical provider reconciliation and guarded replay-safe Order effects.
 - Guest order scope tokens, hashed credential storage, deterministic idempotency, canonical request fingerprints, unique race protection, and timing-safe comparison support.
 - Sensitive Order fields are excluded from normal Mongoose selections; response mappers omit internal identity/transaction data.
 - Generic 500 responses prevent internal exception details from leaking.
@@ -803,7 +835,7 @@ Known security boundaries:
 - Role-based authorization is not implemented; current authorization is customer self-scope derived from Firebase identity.
 - `@nestjs/throttler` is configured, but the codebase does not explicitly register an `APP_GUARD` using `ThrottlerGuard`; verify effective throttling before relying on it.
 - Order access tokens are bearer credentials. Browser storage choice and XSS protection are frontend responsibilities.
-- No CSRF middleware, content-security policy customization, audit-event store, field encryption, secret rotation workflow, or payment-card processing exists.
+- No CSRF middleware, content-security policy customization, general-purpose audit-event store, field encryption, automatic secret rotation workflow, or direct payment-card processing exists. PhonePe callback receipts are persisted for payment recovery.
 
 ## 15. MongoDB Indexes
 
@@ -811,54 +843,60 @@ Known security boundaries:
 
 ### Product indexes
 
-| Name | Keys/options | Purpose |
-| --- | --- | --- |
-| `product_slug_unique` | `{ slug: 1 }`, unique | Product detail lookup and slug integrity |
-| `product_category` | `{ category: 1 }` | Basic category lookup |
-| `product_status` | `{ status: 1 }` | Publication-state filtering |
-| `product_catalog_listing` | `{ category: 1, status: 1, createdAt: -1 }` | Newest active products by category |
-| `product_category_price_listing` | `{ category: 1, status: 1, pricing: 1 }` | Category price ordering/filtering |
-| `product_category_rating_listing` | `{ category: 1, status: 1, ratings.average: -1, reviewCount: -1 }` | Category rating ordering |
-| `product_status_price` | `{ status: 1, pricing: 1 }` | Global active price queries |
-| `product_availability_listing` | `{ status: 1, isAvailable: 1, createdAt: -1 }` | Available active/newest listing |
-| `product_featured_listing` | `{ status: 1, isFeatured: 1, createdAt: -1 }` | Featured active/newest listing |
-| `product_catalog_text_search` | text on name, short/long description, tags, variant SKU | Weighted catalog search: name 10, SKU 8, tags 5, short description 3 |
-| `product_variant_sku_unique` | `{ variants.sku: 1 }`, unique, sparse | SKU uniqueness across embedded variants |
-| `product_featured_status` | `{ isFeatured: 1, status: 1 }` | Featured/status filtering |
-| `product_status_availability` | `{ status: 1, isAvailable: 1 }` | Status/availability filtering |
+| Name                              | Keys/options                                                       | Purpose                                                              |
+| --------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| `product_slug_unique`             | `{ slug: 1 }`, unique                                              | Product detail lookup and slug integrity                             |
+| `product_category`                | `{ category: 1 }`                                                  | Basic category lookup                                                |
+| `product_status`                  | `{ status: 1 }`                                                    | Publication-state filtering                                          |
+| `product_catalog_listing`         | `{ category: 1, status: 1, createdAt: -1 }`                        | Newest active products by category                                   |
+| `product_category_price_listing`  | `{ category: 1, status: 1, pricing: 1 }`                           | Category price ordering/filtering                                    |
+| `product_category_rating_listing` | `{ category: 1, status: 1, ratings.average: -1, reviewCount: -1 }` | Category rating ordering                                             |
+| `product_status_price`            | `{ status: 1, pricing: 1 }`                                        | Global active price queries                                          |
+| `product_availability_listing`    | `{ status: 1, isAvailable: 1, createdAt: -1 }`                     | Available active/newest listing                                      |
+| `product_featured_listing`        | `{ status: 1, isFeatured: 1, createdAt: -1 }`                      | Featured active/newest listing                                       |
+| `product_catalog_text_search`     | text on name, short/long description, tags, variant SKU            | Weighted catalog search: name 10, SKU 8, tags 5, short description 3 |
+| `product_variant_sku_unique`      | `{ variants.sku: 1 }`, unique, sparse                              | SKU uniqueness across embedded variants                              |
+| `product_featured_status`         | `{ isFeatured: 1, status: 1 }`                                     | Featured/status filtering                                            |
+| `product_status_availability`     | `{ status: 1, isAvailable: 1 }`                                    | Status/availability filtering                                        |
 
 ### Category indexes
 
-| Name | Keys/options | Purpose |
-| --- | --- | --- |
-| `category_slug_unique` | `{ slug: 1 }`, unique | Slug integrity/detail lookup |
-| `category_children_listing` | `{ parent: 1, isActive: 1 }` | Active parent-based listings |
-| `category_tree_listing` | `{ isActive: 1, level: 1 }` | Active tree loading by depth |
-| `category_product_count_listing` | `{ productCount: 1, isActive: 1 }` | Active count-based listing/dashboard queries |
-| `category_text_search` | text on name, description, SEO keywords | Weighted search: name 10, keywords 5, description 2 |
+| Name                             | Keys/options                            | Purpose                                             |
+| -------------------------------- | --------------------------------------- | --------------------------------------------------- |
+| `category_slug_unique`           | `{ slug: 1 }`, unique                   | Slug integrity/detail lookup                        |
+| `category_children_listing`      | `{ parent: 1, isActive: 1 }`            | Active parent-based listings                        |
+| `category_tree_listing`          | `{ isActive: 1, level: 1 }`             | Active tree loading by depth                        |
+| `category_product_count_listing` | `{ productCount: 1, isActive: 1 }`      | Active count-based listing/dashboard queries        |
+| `category_text_search`           | text on name, description, SEO keywords | Weighted search: name 10, keywords 5, description 2 |
 
 ### Order indexes
 
-| Name | Keys/options | Purpose |
-| --- | --- | --- |
-| `order_number_unique` | `{ orderNumber: 1 }`, unique | Customer-facing order lookup/integrity |
+| Name                             | Keys/options                                            | Purpose                                          |
+| -------------------------------- | ------------------------------------------------------- | ------------------------------------------------ |
+| `order_number_unique`            | `{ orderNumber: 1 }`, unique                            | Customer-facing order lookup/integrity           |
 | `order_scope_idempotency_unique` | `{ accessTokenHash: 1, idempotencyKeyHash: 1 }`, unique | Per-scope idempotency and concurrency protection |
-| `order_guest_listing` | `{ accessTokenHash: 1, createdAt: -1 }` | Guest order history |
-| `order_guest_status_listing` | `{ accessTokenHash: 1, status: 1, createdAt: -1 }` | Status-filtered guest history |
-| `order_customer_listing` | `{ customer.customerId: 1, createdAt: -1 }`, sparse | Future authenticated customer history |
+| `order_guest_listing`            | `{ accessTokenHash: 1, createdAt: -1 }`                 | Guest order history                              |
+| `order_guest_status_listing`     | `{ accessTokenHash: 1, status: 1, createdAt: -1 }`      | Status-filtered guest history                    |
+| `order_customer_listing`         | `{ customer.customerId: 1, createdAt: -1 }`, sparse     | Future authenticated customer history            |
 
 ### Customer indexes
 
-| Name | Keys/options | Purpose |
-| --- | --- | --- |
+| Name                           | Keys/options                 | Purpose                            |
+| ------------------------------ | ---------------------------- | ---------------------------------- |
 | `customer_firebase_uid_unique` | `{ firebaseUid: 1 }`, unique | One Customer per Firebase identity |
-| `customer_phone_unique` | `{ phone: 1 }`, unique | One Customer per verified phone |
+| `customer_phone_unique`        | `{ phone: 1 }`, unique       | One Customer per verified phone    |
 
 ### Wishlist indexes
 
-| Name | Keys/options | Purpose |
-| --- | --- | --- |
+| Name                       | Keys/options              | Purpose                           |
+| -------------------------- | ------------------------- | --------------------------------- |
 | `wishlist_customer_unique` | `{ customer: 1 }`, unique | Exactly one Wishlist per Customer |
+
+### Payment and webhook indexes
+
+Six payments indexes: payment_merchant_order_id_unique (unique merchantOrderId), payment_order_attempt_unique (unique orderId+attempt), payment_order_listing (orderNumber+createdAt desc), payment_state_reconcile (state+createdAt), payment_one_active_order_unique (unique orderId, partial active:true), payment_order_recovery (orderApplied+state+createdAt).
+
+Two payment_webhook_events indexes: payment_webhook_dedupe_unique (unique dedupeKey) and payment_webhook_processing (processed+receivedAt). See [exact definitions and provisioning commands](docs/payments/PHONEPE_GO_LIVE_GUIDE.md#mongo-production-validation-and-index-provisioning). Production provisioning is mandatory; defaults/autoIndex do not migrate legacy records.
 
 ## 16. Testing
 
@@ -870,9 +908,10 @@ Current coverage areas:
 - Category canonical schema, version/collection options, `productCount`, and every index.
 - Order controller Swagger paths and checkout DTO rejection.
 - Order schema credential visibility and unique indexes.
-- Order service snapshots, exact paise totals, one-query product loading, availability failures, idempotent replay/conflict, untrusted price handling, access scoping, and pagination delegation.
+- Order service SKU snapshots, integer-rupee totals, signed discounts/shipping, batched variant loading, availability failures, idempotent replay/conflict, untrusted price handling, access scoping, and pagination delegation.
 - Firebase guard public/protected behavior, bearer parsing, identity attachment, invalid-token handling, and token-service extraction.
-- Atomic Customer auto-creation with mocked Firebase-facing services.
+- Customer authentication with mocked Firebase-facing services; the existing first-auth fixture has a missing findOne double (recorded separately from PhonePe tests).
+- PhonePe OAuth/cache/401 retry, provider error/timeout handling, SHA/HMAC, orchestration/concurrency/replay/recovery, controller redaction/Swagger, receipts and maintenance runner.
 - Customer self-service Swagger, name-only DTO validation, minimal schema/indexes, profile behavior, and mapped order history.
 - Wishlist get/add/remove behavior, batched public Product retrieval, and duplicate conflict prevention.
 - Shared slug, masking, order-number, allowlisted sort, and regex escaping utilities.
@@ -942,6 +981,16 @@ docker run --env-file .env -p 8080:8080 ecommerce-backend
 
 The image installs with `npm ci`, builds, prunes development packages, copies only runtime artifacts, exposes 8080, and runs as `node`.
 
+## PhonePe setup, sandbox and production readiness
+
+1. Complete all shared and PhonePe values in .env.example using managed merchant credentials. Both API and one-shot runner validate them at startup. Preserve ORDER_ACCESS_SECRET.
+2. Provision/validate the eight payment indexes in the correct staging/production database. Use Node 22 and the existing Docker image.
+3. Register HTTPS POST /payments/phonepe/webhook in the correct PhonePe Test/Live Mode with SHA username/password and checkout completion/failure events. Ensure platform access and raw bytes/signature headers reach the callback; other Firebase behavior is unchanged.
+4. Create a live-format Order with an available variantSku and paymentMethod phonepe. Initiate with the returned guest token, complete sandbox payment, verify callback, poll and run private recovery without callback. Start with the [step-by-step sandbox guide](docs/payments/PHONEPE_GO_LIVE_GUIDE.md#sandbox-verification-first-complete-payment).
+5. Follow the [production checklist, manual matrix and rollback procedure](docs/payments/PHONEPE_GO_LIVE_GUIDE.md). Configure private external recovery with the included maintenance command; no scheduler or maintenance HTTP endpoint exists.
+
+HMAC stays disabled until genuine provider verification. Refunds are handled manually through the Merchant Dashboard; server states are not synchronized after manual refunds. No deployment actions are automatic. See the implementation log for exact current build/lint/unit results and unrelated CI baseline failures.
+
 ## 18. Current Project Status
 
 - [x] Strict NestJS application bootstrap and global configuration validation
@@ -949,7 +998,7 @@ The image installs with `npm ci`, builds, prunes development packages, copies on
 - [x] Public Product catalog reads, filters, text search, sorting, curated lists, and related products
 - [x] Public Category reads, hierarchy, direct children, and subtree product listing
 - [x] Category `productCount` schema/projection/index support
-- [x] Guest Order creation with authoritative snapshots and integer-paise totals
+- [x] Guest Order creation by variant SKU with authoritative integer-rupee snapshots, shipping and signed discounts
 - [x] Guest Order scoped list/detail access and idempotency
 - [x] Firebase Admin initialization, ID-token verification, global guard, and Storage helpers
 - [x] Minimal authenticated Customer profile and automatic creation
@@ -960,7 +1009,7 @@ The image installs with `npm ci`, builds, prunes development packages, copies on
 - [ ] Product/Category administration APIs
 - [ ] Automatic Category product-count maintenance
 - [ ] Inventory model/module/API
-- [ ] Payment gateway and payment lifecycle APIs
+- [x] PhonePe initiation/status, signed callbacks, canonical payment lifecycle and private operational recovery (manual production verification required)
 - [ ] Order status/fulfillment mutation APIs
 - [ ] Notifications/email integration
 - [ ] Active application cache provider
@@ -975,7 +1024,7 @@ The following items are not implemented; they are roadmap candidates based on ex
 3. **Catalog administration** — validated Product/Category write workflows, slug/SEO defaults, media lifecycle, and safe index/data migrations.
 4. **Category count maintenance** — aggregation-based `productCount` backfill and transactional/event-driven refresh on product category/status changes.
 5. **Inventory** — implement the model referenced by Product/Variant `stockReference`, availability synchronization, and checkout stock reservation.
-6. **Payments** — gateway integration for supported methods, signed webhook handling, transaction persistence, refunds, and idempotent payment state changes.
+6. **Payment operations** — complete external sandbox/live validation, production index provisioning, private recovery triggering and monitoring. Refunds remain manual through PhonePe Merchant Dashboard; no server refund functionality is planned here.
 7. **Order operations** — authorized status transitions using the existing transition map, cancellation/returns, shipment tracking, and fulfillment audit events.
 8. **Notifications** — transactional email/SMS/push for order confirmation and lifecycle changes; no mail dependency exists today.
 9. **Storage consumers** — integrate the reusable Firebase Storage service into future authenticated/admin media workflows.

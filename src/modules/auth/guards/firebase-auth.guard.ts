@@ -9,6 +9,7 @@ import { IS_PUBLIC_KEY } from '../../../common/decorators/public.decorator';
 import { AuthenticatedRequest } from '../interfaces/authenticated-request.interface';
 import { AuthenticatedCustomerService } from '../services/authenticated-customer.service';
 import { FirebaseTokenService } from '../services/firebase-token.service';
+import { PhonePeWebhookController } from '../../payments/controllers/phonepe-webhook.controller';
 
 @Injectable()
 export class FirebaseAuthGuard implements CanActivate {
@@ -19,6 +20,12 @@ export class FirebaseAuthGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    // SHA uses Authorization too. Exempt only this exact signed callback handler.
+    if (
+      context.getClass() === PhonePeWebhookController &&
+      context.getHandler() === PhonePeWebhookController.prototype.webhook
+    )
+      return true;
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),

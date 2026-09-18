@@ -29,10 +29,21 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const details = this.getErrorDetails(exception);
 
     if (!(exception instanceof HttpException)) {
-      this.logger.error(
-        `Unhandled error during ${request.method} ${request.originalUrl}`,
-        exception instanceof Error ? exception.stack : undefined,
-      );
+      if (request.path.toLowerCase().startsWith('/payments/phonepe/')) {
+        // Parser failures can precede controllers/interceptors. Never log query tokens or raw stacks.
+        this.logger.error({
+          operation: 'payment.http.unhandled',
+          method: request.method,
+          path: '/payments/phonepe',
+          statusCode,
+          errorCode: ERROR_CODES.INTERNAL_SERVER_ERROR,
+        });
+      } else {
+        this.logger.error(
+          `Unhandled error during ${request.method} ${request.originalUrl}`,
+          exception instanceof Error ? exception.stack : undefined,
+        );
+      }
     }
 
     response.status(statusCode).json({

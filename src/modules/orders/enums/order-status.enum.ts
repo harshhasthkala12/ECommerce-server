@@ -13,6 +13,7 @@ export enum PaymentMethod {
   COD = 'cod',
   PARTIAL_COD = 'partial_cod',
   UPI = 'upi',
+  PHONEPE = 'phonepe',
 }
 export enum PaymentStatus {
   PENDING = 'pending',

@@ -1,4 +1,13 @@
 import Joi from 'joi';
+import { PAYMENT_MAX_ATTEMPTS } from '../modules/payments/constants/payment.constants';
+import {
+  PhonePeEnvironment,
+  PhonePeWebhookAuthMode,
+} from '../modules/payments/enums/phonepe.enum';
+import {
+  PHONEPE_HTTP_TIMEOUT_MS,
+  PHONEPE_PAYMENT_EXPIRY_SECONDS,
+} from '../modules/payments/constants/phonepe.constants';
 
 interface EnvironmentVariables {
   PORT: number;
@@ -19,7 +28,24 @@ interface EnvironmentVariables {
   FIREBASE_CLIENT_EMAIL: string;
   FIREBASE_PRIVATE_KEY: string;
   FIREBASE_STORAGE_BUCKET: string;
+  PHONEPE_ENV: PhonePeEnvironment;
+  PHONEPE_CLIENT_ID: string;
+  PHONEPE_CLIENT_SECRET: string;
+  PHONEPE_CLIENT_VERSION: string;
+  PHONEPE_WEBHOOK_AUTH_MODE: PhonePeWebhookAuthMode;
+  PHONEPE_WEBHOOK_USERNAME?: string;
+  PHONEPE_WEBHOOK_PASSWORD?: string;
+  PHONEPE_WEBHOOK_KEY_ID?: string;
+  PHONEPE_WEBHOOK_SECRET?: string;
+  PHONEPE_REDIRECT_URL_BASE: string;
+  PHONEPE_PAYMENT_EXPIRY_SECONDS: number;
+  PHONEPE_HTTP_TIMEOUT_MS: number;
+  PHONEPE_MAX_ATTEMPTS: number;
 }
+
+const credential = Joi.string().pattern(/\S/).messages({
+  'string.pattern.base': '{{#label}} must contain a non-whitespace character',
+});
 
 const environmentSchema = Joi.object<EnvironmentVariables>({
   PORT: Joi.number().port().required(),
@@ -48,6 +74,74 @@ const environmentSchema = Joi.object<EnvironmentVariables>({
   FIREBASE_CLIENT_EMAIL: Joi.string().email().required(),
   FIREBASE_PRIVATE_KEY: Joi.string().required(),
   FIREBASE_STORAGE_BUCKET: Joi.string().required(),
+  PHONEPE_ENV: Joi.string()
+    .valid(...Object.values(PhonePeEnvironment))
+    .required(),
+  PHONEPE_CLIENT_ID: credential.required(),
+  PHONEPE_CLIENT_SECRET: credential.required(),
+  PHONEPE_CLIENT_VERSION: Joi.string()
+    .pattern(/^[1-9]\d*$/)
+    .default('1'),
+  PHONEPE_WEBHOOK_AUTH_MODE: Joi.string()
+    .valid(...Object.values(PhonePeWebhookAuthMode))
+    .default(PhonePeWebhookAuthMode.SHA),
+  PHONEPE_WEBHOOK_USERNAME: credential.when('PHONEPE_WEBHOOK_AUTH_MODE', {
+    is: PhonePeWebhookAuthMode.SHA,
+    then: Joi.required(),
+  }),
+  PHONEPE_WEBHOOK_PASSWORD: credential
+    .min(16)
+    .when('PHONEPE_WEBHOOK_AUTH_MODE', {
+      is: PhonePeWebhookAuthMode.SHA,
+      then: Joi.required(),
+    }),
+  PHONEPE_WEBHOOK_KEY_ID: Joi.string()
+    .max(128)
+    .pattern(/^[A-Za-z0-9_-]+$/)
+    .when('PHONEPE_WEBHOOK_AUTH_MODE', {
+      is: PhonePeWebhookAuthMode.HMAC,
+      then: Joi.required(),
+    }),
+  PHONEPE_WEBHOOK_SECRET: credential.when('PHONEPE_WEBHOOK_AUTH_MODE', {
+    is: PhonePeWebhookAuthMode.HMAC,
+    then: Joi.required(),
+  }),
+  PHONEPE_REDIRECT_URL_BASE: Joi.string()
+    .uri({ scheme: ['https'] })
+    .when('NODE_ENV', {
+      is: 'development',
+      then: Joi.string().uri({ scheme: ['https', 'http'] }),
+    })
+    .required()
+    .custom((value: string, helpers) => {
+      const url = new URL(value);
+      const variables = (
+        helpers.state.ancestors as unknown[]
+      )[0] as EnvironmentVariables;
+      if (
+        url.username ||
+        url.password ||
+        (variables.PHONEPE_ENV === PhonePeEnvironment.PRODUCTION &&
+          url.protocol !== 'https:')
+      )
+        return helpers.error('any.invalid');
+      return value;
+    }),
+  PHONEPE_PAYMENT_EXPIRY_SECONDS: Joi.number()
+    .integer()
+    .min(300)
+    .max(3600)
+    .default(PHONEPE_PAYMENT_EXPIRY_SECONDS),
+  PHONEPE_HTTP_TIMEOUT_MS: Joi.number()
+    .integer()
+    .positive()
+    .max(60_000)
+    .default(PHONEPE_HTTP_TIMEOUT_MS),
+  PHONEPE_MAX_ATTEMPTS: Joi.number()
+    .integer()
+    .min(1)
+    .max(1000)
+    .default(PAYMENT_MAX_ATTEMPTS),
 }).unknown(true);
 
 export function validateEnvironment(
@@ -60,7 +154,11 @@ export function validateEnvironment(
     });
 
   if (result.error) {
-    throw new Error(`Environment validation failed: ${result.error.message}`);
+    // Joi messages can include offending values. Report only paths and rule codes.
+    const failures = result.error.details
+      .map((detail) => `${detail.path.join('.')} (${detail.type})`)
+      .join('; ');
+    throw new Error(`Environment validation failed: ${failures}`);
   }
 
   return result.value;
