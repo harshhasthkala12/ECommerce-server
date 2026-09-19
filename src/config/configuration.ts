@@ -1,8 +1,20 @@
+import { PhonePeConfig } from '../modules/payments/interfaces/phonepe.interface';
+import { PAYMENT_MAX_ATTEMPTS } from '../modules/payments/constants/payment.constants';
+import {
+  PhonePeEnvironment,
+  PhonePeWebhookAuthMode,
+} from '../modules/payments/enums/phonepe.enum';
+import {
+  PHONEPE_HTTP_TIMEOUT_MS,
+  PHONEPE_PAYMENT_EXPIRY_SECONDS,
+} from '../modules/payments/constants/phonepe.constants';
+
 export interface ApplicationConfig {
   port: number;
   nodeEnv: string;
   frontendOrigins: string[];
   orderAccessSecret: string;
+  phonepe: PhonePeConfig;
   database: {
     uri: string;
     connectTimeoutMs: number;
@@ -28,9 +40,35 @@ export default (): ApplicationConfig => ({
   nodeEnv: process.env.NODE_ENV ?? 'development',
   frontendOrigins: [
     'https://harshhasthkala--harsh-hasthkala-c2d79.asia-southeast1.hosted.app',
-    'http://localhost:3000', 'http://127.0.0.1:3000'
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
   ],
   orderAccessSecret: process.env.ORDER_ACCESS_SECRET ?? '',
+  phonepe: {
+    environment: process.env.PHONEPE_ENV as PhonePeEnvironment,
+    clientId: process.env.PHONEPE_CLIENT_ID ?? '',
+    clientSecret: process.env.PHONEPE_CLIENT_SECRET ?? '',
+    clientVersion: process.env.PHONEPE_CLIENT_VERSION ?? '1',
+    webhook: {
+      authMode: (process.env.PHONEPE_WEBHOOK_AUTH_MODE ??
+        PhonePeWebhookAuthMode.SHA) as PhonePeWebhookAuthMode,
+      username: process.env.PHONEPE_WEBHOOK_USERNAME,
+      password: process.env.PHONEPE_WEBHOOK_PASSWORD,
+      keyId: process.env.PHONEPE_WEBHOOK_KEY_ID,
+      secret: process.env.PHONEPE_WEBHOOK_SECRET,
+    },
+    redirectUrlBase: process.env.PHONEPE_REDIRECT_URL_BASE ?? '',
+    paymentExpirySeconds: Number(
+      process.env.PHONEPE_PAYMENT_EXPIRY_SECONDS ??
+        PHONEPE_PAYMENT_EXPIRY_SECONDS,
+    ),
+    httpTimeoutMs: Number(
+      process.env.PHONEPE_HTTP_TIMEOUT_MS ?? PHONEPE_HTTP_TIMEOUT_MS,
+    ),
+    maxAttempts: Number(
+      process.env.PHONEPE_MAX_ATTEMPTS ?? PAYMENT_MAX_ATTEMPTS,
+    ),
+  },
   database: {
     uri: process.env.MONGODB_URI ?? '',
     connectTimeoutMs: Number(process.env.MONGODB_CONNECT_TIMEOUT_MS),

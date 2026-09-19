@@ -13,7 +13,14 @@ import { generateOrderNumber } from '../../../shared/utils/order-number.util';
 import { Product, ProductDocument } from '../../product/schemas/product.schema';
 import { CreateOrderDto, CreateOrderItemDto } from '../dto/create-order.dto';
 import { OrderQueryDto } from '../dto/order-query.dto';
-import { OrderStatus, PaymentStatus } from '../enums/order-status.enum';
+import {
+  OrderStatus,
+  PaymentStatus,
+  PaymentMethod,
+} from '../enums/order-status.enum';
+import { ORDER_STATUS_TRANSITIONS } from '../constants/order-status-transitions.constant';
+import type { OrderPaymentEffect } from '../interfaces/order-payment-effect.interface';
+import { ERROR_CODES } from '../../../common/constants/error-codes.constant';
 import { OrderMapper } from '../mappers/order.mapper';
 import {
   OrderItem,
@@ -217,6 +224,139 @@ export class OrderService {
         HttpStatus.NOT_FOUND,
       );
     return OrderMapper.toResponse(order);
+  }
+
+  /** Internal snapshot; preserves the existing guest-token database scope. */
+  async getAuthorizedForPayment(
+    orderNumber: string,
+    rawToken?: string,
+  ): Promise<Order> {
+    const { hash } = this.access.require(rawToken);
+    const order = await this.orders.findAuthorized(orderNumber, hash);
+    if (!order)
+      throw new ApplicationException(
+        'Order not found',
+        'ORDER_NOT_FOUND',
+        HttpStatus.NOT_FOUND,
+      );
+    return order;
+  }
+
+  async getForPayment(id: Types.ObjectId): Promise<Order> {
+    const order = await this.orders.findForPayment(id);
+    if (!order)
+      throw new ApplicationException(
+        'Order not found',
+        'ORDER_NOT_FOUND',
+        HttpStatus.NOT_FOUND,
+      );
+    return order;
+  }
+
+  async linkPhonePeAttempt(effect: OrderPaymentEffect): Promise<void> {
+    const result = await this.orders.linkPhonePeAttempt(effect);
+    if (result.modifiedCount === 1) return;
+    const current = await this.getForPayment(effect.orderId);
+    if (
+      current.orderNumber === effect.orderNumber &&
+      current.status === OrderStatus.PENDING &&
+      current.payment.method === PaymentMethod.PHONEPE &&
+      current.payment.status === PaymentStatus.PENDING &&
+      current.payment.merchantOrderId === effect.merchantOrderId &&
+      current.pricing.currency === 'INR' &&
+      current.pricing.grandTotal * 100 === effect.amountPaise
+    )
+      return;
+    throw new ApplicationException(
+      'Order is no longer payable',
+      ERROR_CODES.ORDER_NOT_PAYABLE,
+      HttpStatus.CONFLICT,
+    );
+  }
+
+  /** Validates the declared map and applies status/payment/timeline in one write. */
+  async confirmPhonePePayment(effect: OrderPaymentEffect): Promise<boolean> {
+    const current = await this.getForPayment(effect.orderId);
+    if (this.isAppliedPhonePePayment(current, effect)) return false;
+    if (
+      !effect.transactionId ||
+      !effect.paidAt ||
+      !Number.isFinite(effect.paidAt.getTime()) ||
+      current.orderNumber !== effect.orderNumber ||
+      current.payment.method !== PaymentMethod.PHONEPE ||
+      current.pricing.currency !== 'INR' ||
+      current.pricing.grandTotal * 100 !== effect.amountPaise
+    ) {
+      throw new ApplicationException(
+        'Payment does not match the saved Order',
+        ERROR_CODES.PAYMENT_AMOUNT_MISMATCH,
+        HttpStatus.CONFLICT,
+      );
+    }
+    this.requirePhonePeTransition(current.status);
+    const result = await this.orders.confirmPhonePePayment(
+      effect,
+      current.status,
+    );
+    if (result.modifiedCount === 1) return true;
+    if (
+      this.isAppliedPhonePePayment(
+        await this.getForPayment(effect.orderId),
+        effect,
+      )
+    )
+      return false;
+    throw new ApplicationException(
+      'Order payment update conflicted; reconciliation will retry',
+      ERROR_CODES.PAYMENT_PERSISTENCE_CONFLICT,
+      HttpStatus.CONFLICT,
+    );
+  }
+
+  async failPhonePePayment(effect: OrderPaymentEffect): Promise<void> {
+    const result = await this.orders.failPhonePePayment(effect);
+    if (result.modifiedCount === 1) return;
+    const current = await this.getForPayment(effect.orderId);
+    if (
+      current.orderNumber === effect.orderNumber &&
+      current.payment.method === PaymentMethod.PHONEPE &&
+      current.payment.merchantOrderId === effect.merchantOrderId &&
+      (current.payment.status === PaymentStatus.FAILED ||
+        current.payment.status === PaymentStatus.PAID)
+    )
+      return;
+    throw new ApplicationException(
+      'Order payment update conflicted; reconciliation will retry',
+      ERROR_CODES.PAYMENT_PERSISTENCE_CONFLICT,
+      HttpStatus.CONFLICT,
+    );
+  }
+
+  private requirePhonePeTransition(from: OrderStatus): void {
+    if (
+      from !== OrderStatus.PENDING ||
+      !ORDER_STATUS_TRANSITIONS[from].includes(OrderStatus.CONFIRMED)
+    )
+      throw new ApplicationException(
+        'Invalid Order status transition',
+        ERROR_CODES.INVALID_ORDER_STATUS_TRANSITION,
+        HttpStatus.CONFLICT,
+      );
+  }
+
+  private isAppliedPhonePePayment(
+    order: Order,
+    effect: OrderPaymentEffect,
+  ): boolean {
+    return (
+      order.orderNumber === effect.orderNumber &&
+      order.payment.method === PaymentMethod.PHONEPE &&
+      order.payment.status === PaymentStatus.PAID &&
+      order.payment.merchantOrderId === effect.merchantOrderId &&
+      order.payment.transactionId === effect.transactionId &&
+      !!order.payment.paidAt &&
+      order.payment.paidAt.getTime() === effect.paidAt?.getTime()
+    );
   }
 
   private snapshot(

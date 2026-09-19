@@ -84,6 +84,8 @@ export interface OrderPayment {
   method: PaymentMethod;
   status: PaymentStatus;
   transactionId?: string;
+  merchantOrderId?: string;
+  paidAt?: Date;
 }
 export interface OrderTimeline {
   status: OrderStatus;

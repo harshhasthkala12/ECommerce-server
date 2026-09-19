@@ -1,0 +1,362 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/payments/phonepe/initiate": {
+      "post": {
+        "description": "Amount comes only from saved Order pricing. Standard response envelope applies; this schema describes data only.",
+        "operationId": "PaymentController_initiate",
+        "parameters": [
+          {
+            "name": "X-Order-Access-Token",
+            "in": "header",
+            "description": "Existing guest scope token. Required even when Firebase Bearer authentication is present.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-order-access-token",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InitiatePaymentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InitiatePaymentResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Strict validation failed; client amounts/unknown fields are rejected."
+          },
+          "401": {
+            "description": "Missing/malformed guest token or invalid supplied Firebase Authorization header."
+          },
+          "404": {
+            "description": "Order absent/outside guest scope, or no payment attempt."
+          },
+          "409": {
+            "description": "Already paid, non-payable, attempt cap, initiation in progress or persistence conflict."
+          },
+          "422": {
+            "description": "Unsupported payment method or invalid saved amount/identifier."
+          },
+          "500": {
+            "description": "Unexpected persistence failure."
+          },
+          "502": {
+            "description": "Provider rejection, availability or response error."
+          },
+          "503": {
+            "description": "Checkout response temporarily unavailable."
+          },
+          "504": {
+            "description": "Provider timeout; retry status instead of assuming no payment."
+          }
+        },
+        "summary": "Initiate or reuse an authorized PhonePe checkout",
+        "tags": ["Payments"]
+      }
+    },
+    "/payments/phonepe/status/{orderNumber}": {
+      "get": {
+        "description": "Reconciles through PaymentService. Standard response envelope applies; this schema describes data only.",
+        "operationId": "PaymentController_status",
+        "parameters": [
+          {
+            "name": "X-Order-Access-Token",
+            "in": "header",
+            "description": "Existing guest scope token. Required even when Firebase Bearer authentication is present.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "orderNumber",
+            "required": true,
+            "in": "path",
+            "description": "Existing persisted Order number in the authorized guest scope.",
+            "schema": {
+              "type": "string",
+              "pattern": "^ORD-\\d{8}-[A-F0-9]{12}$"
+            }
+          },
+          {
+            "name": "x-order-access-token",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentStatusResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Strict validation failed; client amounts/unknown fields are rejected."
+          },
+          "401": {
+            "description": "Missing/malformed guest token or invalid supplied Firebase Authorization header."
+          },
+          "404": {
+            "description": "Order absent/outside guest scope, or no payment attempt."
+          },
+          "409": {
+            "description": "Already paid, non-payable, attempt cap, initiation in progress or persistence conflict."
+          },
+          "422": {
+            "description": "Unsupported payment method or invalid saved amount/identifier."
+          },
+          "500": {
+            "description": "Unexpected persistence failure."
+          },
+          "502": {
+            "description": "Provider rejection, availability or response error."
+          },
+          "503": {
+            "description": "Checkout response temporarily unavailable."
+          },
+          "504": {
+            "description": "Provider timeout; retry status instead of assuming no payment."
+          }
+        },
+        "summary": "Read canonical payment state within the existing guest scope",
+        "tags": ["Payments"]
+      }
+    },
+    "/payments/phonepe/webhook": {
+      "post": {
+        "description": "Register this public HTTPS callback in the sandbox dashboard with the configured webhook credentials. SHA256(username:password) hex Authorization is recommended; optional SHA256 prefix and hex case are accepted. SHA authenticates credentials, not body integrity; provider status remains authoritative. Optional HMAC is provisional until a real sandbox sample is verified. Duplicate deliveries are acknowledged. A durable receipt is required before acknowledgement; reconciliation can continue or be recovered after the 2.5 second application budget. Scheduling recovery is a later deployment task.",
+        "operationId": "PhonePeWebhookController_webhook",
+        "parameters": [
+          {
+            "name": "x-phonepe-checksum-signature",
+            "in": "header",
+            "description": "Required in HMAC mode: provisional HMAC-SHA256 hex over exact raw bytes. Sandbox compatibility must be verified before enabling.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-phonepe-checksum-key-id",
+            "in": "header",
+            "description": "Required in configured HMAC mode; resolved through the rotation-ready key lookup.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "Required in default SHA mode: SHA256(username:password) hex, optionally prefixed with SHA256 and a space.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "required": ["event", "payload"],
+                "properties": {
+                  "event": {
+                    "type": "string",
+                    "example": "checkout.order.completed"
+                  },
+                  "payload": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "properties": {
+                      "merchantOrderId": {
+                        "type": "string",
+                        "description": "Required for supported checkout completion/failure events."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Standard envelope; data.received acknowledges durable storage, including duplicates, unknown attempts and deferred processing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookAcknowledgementDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing/invalid required event fields."
+          },
+          "401": {
+            "description": "Invalid signature or unavailable/empty raw body; no receipt is written."
+          },
+          "503": {
+            "description": "Durable receipt could not be confirmed within the budget. Retry delivery."
+          }
+        },
+        "summary": "Receive authenticated PhonePe callbacks",
+        "tags": ["PhonePe callbacks"]
+      }
+    }
+  },
+  "info": {
+    "title": "Ecommerce API",
+    "description": "Public catalog and platform API",
+    "version": "1.0",
+    "contact": {}
+  },
+  "tags": [
+    {
+      "name": "Internal dashboard endpoints",
+      "description": "Reserved internal dashboard structure; no routes exposed. Refunds are handled manually through the PhonePe Merchant Dashboard and are not implemented in the server."
+    }
+  ],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "firebase-auth": {
+        "scheme": "bearer",
+        "bearerFormat": "Firebase ID token",
+        "type": "http",
+        "description": "Firebase ID token from the Firebase Client SDK"
+      },
+      "order-access-token": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Order-Access-Token",
+        "description": "Guest order access credential"
+      }
+    },
+    "schemas": {
+      "InitiatePaymentDto": {
+        "type": "object",
+        "properties": {
+          "orderNumber": {
+            "type": "string",
+            "example": "ORD-20260918-000000000001",
+            "description": "Persisted Order number; amounts cannot be supplied."
+          }
+        },
+        "required": ["orderNumber"]
+      },
+      "InitiatePaymentResponseDto": {
+        "type": "object",
+        "properties": {
+          "merchantOrderId": {
+            "type": "string",
+            "example": "ORD-20260918-000000000001-1"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Integer INR paise; Order totals remain rupees.",
+            "example": 63900
+          },
+          "currency": {
+            "type": "string",
+            "enum": ["INR"]
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "enum": ["CREATED", "PENDING", "COMPLETED", "FAILED", "EXPIRED"]
+          },
+          "tokenUrl": {
+            "type": "string",
+            "description": "Temporary private checkout URL. Never log it."
+          }
+        },
+        "required": [
+          "merchantOrderId",
+          "amount",
+          "currency",
+          "expireAt",
+          "state",
+          "tokenUrl"
+        ]
+      },
+      "PaymentStatusResponseDto": {
+        "type": "object",
+        "properties": {
+          "merchantOrderId": {
+            "type": "string",
+            "example": "ORD-20260918-000000000001-1"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Integer INR paise; Order totals remain rupees.",
+            "example": 63900
+          },
+          "currency": {
+            "type": "string",
+            "enum": ["INR"]
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "enum": ["CREATED", "PENDING", "COMPLETED", "FAILED", "EXPIRED"]
+          }
+        },
+        "required": ["merchantOrderId", "amount", "currency", "state"]
+      },
+      "WebhookAcknowledgementDto": {
+        "type": "object",
+        "properties": {
+          "received": {
+            "type": "boolean",
+            "example": true,
+            "description": "Durable receipt; reconciliation may be pending."
+          }
+        },
+        "required": ["received"]
+      }
+    }
+  },
+  "x-audit-scope": "Payment-only controller/DTO metadata snapshot; dependency stubs; no Mongo, Firebase, OAuth or provider requests. Generated after Phase 6 build on 2026-09-18; main.ts DocumentBuilder settings. Runtime success envelopes are supplied by ResponseInterceptor; DTO schemas describe data only."
+}

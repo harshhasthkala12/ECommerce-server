@@ -1,6 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
+import {
+  OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
+} from '../enums/order-status.enum';
+import type { OrderPaymentEffect } from '../interfaces/order-payment-effect.interface';
 import { OrderQueryDto, OrderSort } from '../dto/order-query.dto';
 import { Order, OrderDocument } from '../schemas/order.schema';
 
@@ -30,6 +36,90 @@ export class OrderRepository {
     return this.model
       .findOne({ orderNumber, accessTokenHash })
       .lean<Order>()
+      .exec();
+  }
+
+  /** Trusted recovery only: public access always goes through findAuthorized. */
+  findForPayment(id: Types.ObjectId): Promise<Order | null> {
+    return this.model.findOne({ _id: id }).lean<Order>().exec();
+  }
+
+  linkPhonePeAttempt(effect: OrderPaymentEffect) {
+    return this.model
+      .updateOne(
+        {
+          _id: effect.orderId,
+          orderNumber: effect.orderNumber,
+          status: OrderStatus.PENDING,
+          'payment.method': PaymentMethod.PHONEPE,
+          'payment.status': {
+            $in: [PaymentStatus.PENDING, PaymentStatus.FAILED],
+          },
+          'pricing.currency': 'INR',
+          'pricing.grandTotal': effect.amountPaise / 100,
+        },
+        {
+          $set: {
+            'payment.merchantOrderId': effect.merchantOrderId,
+            'payment.status': PaymentStatus.PENDING,
+          },
+        },
+        { runValidators: true },
+      )
+      .exec();
+  }
+
+  confirmPhonePePayment(
+    effect: OrderPaymentEffect,
+    expectedStatus: OrderStatus,
+  ) {
+    return this.model
+      .updateOne(
+        {
+          _id: effect.orderId,
+          orderNumber: effect.orderNumber,
+          status: expectedStatus,
+          'payment.method': PaymentMethod.PHONEPE,
+          'payment.status': {
+            $in: [PaymentStatus.PENDING, PaymentStatus.FAILED],
+          },
+          'payment.merchantOrderId': effect.merchantOrderId,
+          'pricing.currency': 'INR',
+          'pricing.grandTotal': effect.amountPaise / 100,
+        },
+        {
+          $set: {
+            status: OrderStatus.CONFIRMED,
+            'payment.status': PaymentStatus.PAID,
+            'payment.transactionId': effect.transactionId,
+            'payment.paidAt': effect.paidAt,
+          },
+          $push: {
+            timeline: {
+              status: OrderStatus.CONFIRMED,
+              timestamp: effect.paidAt,
+            },
+          },
+        },
+        { runValidators: true },
+      )
+      .exec();
+  }
+
+  failPhonePePayment(effect: OrderPaymentEffect) {
+    return this.model
+      .updateOne(
+        {
+          _id: effect.orderId,
+          orderNumber: effect.orderNumber,
+          status: OrderStatus.PENDING,
+          'payment.method': PaymentMethod.PHONEPE,
+          'payment.status': PaymentStatus.PENDING,
+          'payment.merchantOrderId': effect.merchantOrderId,
+        },
+        { $set: { 'payment.status': PaymentStatus.FAILED } },
+        { runValidators: true },
+      )
       .exec();
   }
   async list(

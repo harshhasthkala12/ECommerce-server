@@ -150,6 +150,8 @@ const Payment = new MongooseSchema<OrderPayment>(
       default: PaymentStatus.PENDING,
     },
     transactionId: String,
+    merchantOrderId: String,
+    paidAt: Date,
   },
   { _id: false },
 );
