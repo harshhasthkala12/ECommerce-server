@@ -32,8 +32,10 @@ function setup() {
     orderNumber: effect.orderNumber,
     status: OrderStatus.PENDING,
     payment: {
-      method: PaymentMethod.PHONEPE,
+      method: PaymentMethod.UPI,
       status: PaymentStatus.PENDING,
+      onlineAmount: 639,
+      codAmount: 0,
       merchantOrderId: effect.merchantOrderId,
     },
     pricing: { currency: 'INR', grandTotal: 639 },
@@ -110,6 +112,8 @@ describe('OrderService minimal payment boundary', () => {
     expect(f.repository.confirmPhonePePayment).toHaveBeenCalledWith(
       f.effect,
       OrderStatus.PENDING,
+      PaymentMethod.UPI,
+      PaymentStatus.PAID,
     );
   });
   it.each(
@@ -201,9 +205,30 @@ describe('OrderService minimal payment boundary', () => {
   it('failed replay can never downgrade an already paid Order', async () => {
     const f = setup();
     f.repository.failPhonePePayment.mockResolvedValueOnce(result(0));
-    f.repository.findForPayment.mockResolvedValueOnce(f.paid());
+    f.repository.findForPayment
+      .mockResolvedValueOnce(f.order)
+      .mockResolvedValueOnce(f.paid());
     await expect(
       f.service.failPhonePePayment(f.effect),
     ).resolves.toBeUndefined();
+  });
+
+  it('marks a completed partial-COD charge partially paid and keeps its split', async () => {
+    const f = setup();
+    f.order.payment = {
+      ...f.order.payment,
+      method: PaymentMethod.PARTIAL_COD,
+      onlineAmount: 191.7,
+      codAmount: 447.3,
+    };
+    f.effect.amountPaise = 19170;
+    await expect(f.service.confirmPhonePePayment(f.effect)).resolves.toBe(true);
+    expect(f.repository.confirmPhonePePayment).toHaveBeenCalledWith(
+      f.effect,
+      OrderStatus.PENDING,
+      PaymentMethod.PARTIAL_COD,
+      PaymentStatus.PARTIALLY_PAID,
+    );
+    expect(f.order.payment.codAmount).toBe(447.3);
   });
 });

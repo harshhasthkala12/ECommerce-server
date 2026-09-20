@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Schema as MongooseSchema } from 'mongoose';
 import {
+  LEGACY_PHONEPE_PAYMENT_METHOD,
   OrderStatus,
   PaymentMethod,
   PaymentStatus,
@@ -141,13 +142,23 @@ const Payment = new MongooseSchema<OrderPayment>(
   {
     method: {
       type: String,
-      enum: Object.values(PaymentMethod),
+      enum: [...Object.values(PaymentMethod), LEGACY_PHONEPE_PAYMENT_METHOD],
       required: true,
     },
     status: {
       type: String,
       enum: Object.values(PaymentStatus),
       default: PaymentStatus.PENDING,
+    },
+    onlineAmount: {
+      type: Number,
+      min: 0,
+      validate: (value: number) => Number.isSafeInteger(value * 100),
+    },
+    codAmount: {
+      type: Number,
+      min: 0,
+      validate: (value: number) => Number.isSafeInteger(value * 100),
     },
     transactionId: String,
     merchantOrderId: String,

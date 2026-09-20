@@ -86,6 +86,7 @@ describe('OrderController contract', () => {
     { ...validBody, customer: undefined },
     { ...validBody, shipping: undefined },
     { ...validBody, paymentMethod: null },
+    { ...validBody, paymentMethod: 'phonepe' },
     { ...validBody, items: [{ quantity: 1 }] },
     {
       ...validBody,

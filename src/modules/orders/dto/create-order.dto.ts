@@ -162,7 +162,12 @@ export class CreateOrderDto {
   @ValidateNested({ each: true })
   @Type(() => CreateOrderItemDto)
   items!: CreateOrderItemDto[];
-  @ApiPropertyOptional({ enum: PaymentMethod, default: PaymentMethod.COD })
+  @ApiPropertyOptional({
+    enum: PaymentMethod,
+    default: PaymentMethod.COD,
+    description:
+      'UPI pays the full amount online through PhonePe. Partial COD charges 30% online through PhonePe and collects the remaining 70% on delivery.',
+  })
   @ValidateIf((_object, value: unknown) => value !== undefined)
   @IsEnum(PaymentMethod)
   paymentMethod: PaymentMethod = PaymentMethod.COD;

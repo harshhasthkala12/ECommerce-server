@@ -1,4 +1,5 @@
 import { OrderSchema } from './order.schema';
+import { PaymentMethod, PaymentStatus } from '../enums/order-status.enum';
 describe('OrderSchema', () => {
   it('has unique customer-facing and idempotency indexes', () => {
     const indexes = OrderSchema.indexes();
@@ -28,6 +29,18 @@ describe('OrderSchema', () => {
     expect(customizationSchema?.path('spotifyLink').instance).toBe('String');
     expect(customizationSchema?.path('_id')).toBeUndefined();
     expect(itemSchema?.path('customization').options.required).not.toBe(true);
+  });
+  it('uses the public payment contract and persists precise INR splits', () => {
+    expect(Object.values(PaymentMethod)).toEqual(['cod', 'partial_cod', 'upi']);
+    expect(Object.values(PaymentStatus)).toEqual([
+      'pending',
+      'partially_paid',
+      'paid',
+      'failed',
+      'refunded',
+    ]);
+    expect(OrderSchema.path('payment.onlineAmount')).toBeDefined();
+    expect(OrderSchema.path('payment.codAmount')).toBeDefined();
   });
   it('stores only a variant snapshot, quantity, subtotal and per-line customization', () => {
     const itemSchema = OrderSchema.path('items').schema;

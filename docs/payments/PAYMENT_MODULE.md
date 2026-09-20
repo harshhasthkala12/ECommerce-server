@@ -6,7 +6,7 @@ This guide describes the live repository after Phases 1–6. Code takes preceden
 
 Live checkout uses permanent `variantSku`, immutable `variantSnapshot` and per-item customization. Order money is integer INR **rupees**; shipping is 40 rupees below pre-discount subtotal 999, otherwise zero. Discounts remain the existing signed-quote workflow. Historical product-ID/variant-ID checkout and configurable paise shipping descriptions are superseded.
 
-PaymentService reads only persisted Order.pricing.grandTotal, validates safe integers, multiplies by 100 once and persists/sends integer **paise**, minimum 100. A saved 1198-rupee total becomes 119800 paise. Existing Order contracts, identifiers, shipping/discount logic and response units are unchanged. Payment method `phonepe` is additive; legacy cod/partial_cod/upi cannot initiate PhonePe. Node 22 built-in fetch/crypto and existing dependencies are used; no new runtime dependency was added.
+The public payment methods are `cod`, `partial_cod`, and `upi`. UPI is a full online payment implemented using PhonePe. Partial COD charges 30% online through PhonePe; the remaining 70% is collected on delivery. COD sends nothing online. New Orders persist `payment.onlineAmount` and `payment.codAmount` in INR without changing `pricing.grandTotal`; the payment attempt stores and sends the selected online amount as integer **paise**, minimum 100. A saved 1198-rupee UPI Order sends 119800 paise; partial COD sends 35940 paise and preserves 838.60 rupees for delivery. Node 22 built-in fetch/crypto and existing dependencies are used; no new runtime dependency was added.
 
 ## Architecture
 
@@ -69,9 +69,20 @@ src/modules/payments/
 | PaymentOperationsService       | Validated bounded batches, per-process single flight and independent recovery stages                                                  |
 | PaymentRepository              | Unique reservation, latest/token lookup, dispatch/state CAS, oldest recovery candidates, Order acknowledgement                        |
 | WebhookEventRepository         | Create/dedupe receipts, hidden payload recovery, oldest selection, owner-guarded leases/markers                                       |
-| OrderService / OrderRepository | Existing authorization and additive guarded PhonePe link/paid/failed methods; customer controllers never query Orders directly        |
+| OrderService / OrderRepository | Existing authorization and guarded PhonePe link/completion/failure methods; customer controllers never query Orders directly          |
 
 ## Data model
+
+### Order.payment: orders
+
+| Field                                  | Contract                                                                                                      |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| method                                 | Public values `cod`, `partial_cod`, `upi`; UPI is implemented using PhonePe                                  |
+| status                                 | `pending`, `partially_paid`, `paid`, `failed`, `refunded`                                                     |
+| onlineAmount, codAmount                | Persisted INR split; COD 0/100%, UPI 100%/0, partial COD 30%/70%; original `pricing.grandTotal` remains intact |
+| transactionId, merchantOrderId, paidAt | Internal reconciliation fields, hidden by the Order mapper                                                    |
+
+Historical Orders saved with method `phonepe` remain readable and recoverable as full online payments. DTO validation and Swagger never accept or expose that retired value; mapped Order responses report `upi`. Historical rows without amount splits derive them from the unchanged saved total. An optional offline migration may backfill `phonepe` to `upi` and the two split fields, but deployment does not require a destructive migration.
 
 ### Payment: payments
 
@@ -186,7 +197,7 @@ Provider bodies, OAuth responses and credentials are absent from public errors/l
 
 ## Payment lifecycle and reconciliation
 
-Initiate/status call exported OrderService.getAuthorizedForPayment, reusing OrderAccessService.require and OrderRepository.findAuthorized. Initiation requires phonepe method, pending Order and pending/failed payment status; paid conflicts. No client amount or Firebase identity substitutes for guest scope.
+Initiate/status call exported OrderService.getAuthorizedForPayment, reusing OrderAccessService.require and OrderRepository.findAuthorized. Initiation accepts the UPI payment method (full saved Order total) and partial COD (the persisted/calculated 30% online portion). COD is rejected. The Order must be pending with pending/failed payment status; paid or partially paid conflicts. No client amount or Firebase identity substitutes for guest scope.
 
 Allocation inserts latest ordinal +1 under unique ordinal and active-order indexes; there is no separate mutable counter. Losing insertions reread boundedly. IDs are `{orderNumber}-{attempt}`; default cap five. Unexpired PENDING with saved tokenUrl is reused; retries follow only acknowledged terminal/known-expired attempts. Dispatch links the Order through its guarded exported method, then claims CREATED/no dispatchStartedAt before /pay. Provider ID, expiry and URL are immediately recorded under a state/identity guard that cannot resurrect terminal state.
 
@@ -238,7 +249,7 @@ sequenceDiagram
     P-->>C: Allowlisted canonical state
 ```
 
-The conditional paid update requires matching merchant link, phonepe method, pending Order, pending/failed payment and unchanged saved total. It sets Order confirmed/payment paid, persists real transactionId and stable paidAt, and appends one confirmation timeline entry. modifiedCount=1 proves application; zero requires rereading and proving identical paid identity/link/timestamp, otherwise conflict.
+The conditional payment update requires a matching merchant link, UPI/partial-COD method, pending Order, pending/failed payment and unchanged saved total/split. It confirms the Order, sets UPI to `paid` or partial COD to `partially_paid`, persists the real transactionId and stable paidAt, and appends one confirmation timeline entry. `modifiedCount=1` proves application; zero requires rereading and proving the identical method/status/identity/link/timestamp, otherwise conflict.
 
 Completion is persisted before the Order write. Only after durable effect acknowledgement does orderApplied become true and active false. Replay preserves the winning completedAt/paidAt and avoids another timeline entry. This reservation remains active during partial terminal reconciliation.
 
@@ -260,8 +271,8 @@ Sweep selects stale CREATED/PENDING by createdAt plus all unapplied terminal row
 
 | Endpoint                                  | Controller / authority                                         | Success data                                                                       |
 | ----------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| POST /payments/phonepe/initiate           | PaymentController, Public + required guest token               | merchantOrderId, tokenUrl, amount paise, currency INR, expireAt ISO, state PENDING |
-| GET /payments/phonepe/status/:orderNumber | PaymentController, Public + required guest token               | merchantOrderId, amount, currency, optional expireAt, state                        |
+| POST /payments/phonepe/initiate           | PaymentController, Public + required guest token               | merchantOrderId, tokenUrl, selected online amount in paise, currency INR, expireAt ISO, state PENDING, paymentStatus PENDING |
+| GET /payments/phonepe/status/:orderNumber | PaymentController, Public + required guest token               | merchantOrderId, amount, currency, optional expireAt, attempt state, canonical paymentStatus (including PARTIALLY_PAID)       |
 | POST /payments/phonepe/webhook            | PhonePeWebhookController, exact Firebase exemption + signature | received:true after durable receipt                                                |
 | admin/payments                            | Reserved internal dashboard controller                         | No route                                                                           |
 
@@ -279,7 +290,7 @@ Customer failures: 400 validation; 401 token/Firebase-header failure; 404 absent
 
 The [OpenAPI reference](PHONEPE_SWAGGER_REFERENCE.json) is generated from compiled controllers/DTOs with stubbed dependencies and main.ts DocumentBuilder settings. It is payment-only, not the full application specification. Controller tests also assert headers, data-only schemas, tolerant callback body and absent refund routes. OAuth/admin/refund operations are not exposed.
 
-Audit finding: the initiation response inherits the general five-state enum from PaymentStatusResponseDto in Swagger, while the actual initiation mapper permits only PENDING. This broader documentation schema is recorded in the generated reference; runtime success is always PENDING. No DTO/runtime change was made during the read-only implementation audit. The callback authentication headers are marked individually optional because the configured SHA/HMAC mode decides which set is mandatory; their descriptions state that requirement.
+The initiation response inherits the general attempt-state and canonical payment-status enums from `PaymentStatusResponseDto`, while a successful initiation is always attempt `PENDING` with payment status `pending`. Status polling preserves the existing attempt `state` field and additively returns `paymentStatus`, so partial-COD completion can report `partially_paid` without breaking state consumers. Callback authentication headers are marked individually optional because the configured SHA/HMAC mode decides which set is mandatory; their descriptions state that requirement.
 
 ## Webhooks
 
@@ -347,7 +358,7 @@ Real provider/Mongo behavior and HMAC samples require external validation. Unkno
 
 Customer routes reuse exported Order authorization. Callback/maintenance operate on persisted merchant IDs and canonical status. Signature failures precede persistence; Firebase exemption is handler-specific. Explicit mappers hide internal data, ResponseInterceptor wraps once, OAuth remains internal and runtime provider URLs are confined to PhonePeClientService. Swagger metadata exposes only the intended three routes. No refund runtime functionality exists; existing Order refunded enum values are retained solely for compatibility.
 
-Only documentation/comments were reconciled in Phase 6; no working code was changed to match old documents. Historical CODEX_PROMPT_PHONEPE_SERVER.md and checkout migration/audit notes do not override live DTOs/pricing or this guide. Earlier implementation-log entries remain historical evidence, including superseded refund plans.
+Historical CODEX_PROMPT_PHONEPE_SERVER.md and earlier implementation-log entries remain historical evidence and do not override the live `COD | PARTIAL_COD | UPI` contract documented here. Technical PhonePe transport, OAuth, webhook, polling and recovery sections remain authoritative for both online methods.
 
 ## Out of Scope
 

@@ -3,7 +3,7 @@
   "paths": {
     "/payments/phonepe/initiate": {
       "post": {
-        "description": "Amount comes only from saved Order pricing. Standard response envelope applies; this schema describes data only.",
+        "description": "UPI sends the full saved Order amount to PhonePe. Partial COD sends 30%; the remaining 70% is collected on delivery. Standard response envelope applies; this schema describes data only.",
         "operationId": "PaymentController_initiate",
         "parameters": [
           {
@@ -79,7 +79,7 @@
     },
     "/payments/phonepe/status/{orderNumber}": {
       "get": {
-        "description": "Reconciles through PaymentService. Standard response envelope applies; this schema describes data only.",
+        "description": "Reconciles through PaymentService and returns the canonical Order payment status, including partially_paid. Standard response envelope applies; this schema describes data only.",
         "operationId": "PaymentController_status",
         "parameters": [
           {
@@ -304,6 +304,11 @@
             "type": "string",
             "enum": ["CREATED", "PENDING", "COMPLETED", "FAILED", "EXPIRED"]
           },
+          "paymentStatus": {
+            "type": "string",
+            "description": "Canonical Order payment status. Partial COD becomes partially_paid after the 30% online charge succeeds.",
+            "enum": ["pending", "partially_paid", "paid", "failed", "refunded"]
+          },
           "tokenUrl": {
             "type": "string",
             "description": "Temporary private checkout URL. Never log it."
@@ -315,6 +320,7 @@
           "currency",
           "expireAt",
           "state",
+          "paymentStatus",
           "tokenUrl"
         ]
       },
@@ -341,9 +347,20 @@
           "state": {
             "type": "string",
             "enum": ["CREATED", "PENDING", "COMPLETED", "FAILED", "EXPIRED"]
+          },
+          "paymentStatus": {
+            "type": "string",
+            "description": "Canonical Order payment status. Partial COD becomes partially_paid after the 30% online charge succeeds.",
+            "enum": ["pending", "partially_paid", "paid", "failed", "refunded"]
           }
         },
-        "required": ["merchantOrderId", "amount", "currency", "state"]
+        "required": [
+          "merchantOrderId",
+          "amount",
+          "currency",
+          "state",
+          "paymentStatus"
+        ]
       },
       "WebhookAcknowledgementDto": {
         "type": "object",
@@ -358,5 +375,11 @@
       }
     }
   },
-  "x-audit-scope": "Payment-only controller/DTO metadata snapshot; dependency stubs; no Mongo, Firebase, OAuth or provider requests. Generated after Phase 6 build on 2026-09-18; main.ts DocumentBuilder settings. Runtime success envelopes are supplied by ResponseInterceptor; DTO schemas describe data only."
+  "x-payment-contract": {
+    "methods": ["cod", "partial_cod", "upi"],
+    "statuses": ["pending", "partially_paid", "paid", "failed", "refunded"],
+    "partialCod": "Partial COD charges 30% online through PhonePe. The remaining 70% is collected on delivery.",
+    "upi": "UPI is a full online payment implemented using PhonePe."
+  },
+  "x-audit-scope": "Payment-only controller/DTO metadata snapshot; dependency stubs; no Mongo, Firebase, OAuth or provider requests. Updated for the COD/PARTIAL_COD/UPI payment contract on 2026-09-20; main.ts DocumentBuilder settings. Runtime success envelopes are supplied by ResponseInterceptor; DTO schemas describe data only."
 }

@@ -18,6 +18,7 @@ export class PaymentMapper {
       currency: value.currency,
       ...(value.expireAt ? { expireAt: value.expireAt.toISOString() } : {}),
       state: value.state,
+      paymentStatus: value.paymentStatus,
     };
   }
   static initiate(value: PaymentAttemptResult): InitiatePaymentResponseDto {

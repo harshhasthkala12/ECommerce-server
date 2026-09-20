@@ -6,6 +6,7 @@ import { CreateOrderDto } from '../dto/create-order.dto';
 import { OrderQueryDto } from '../dto/order-query.dto';
 import { OrderItemCustomization } from '../interfaces/order.interface';
 import { Order, OrderSchema } from '../schemas/order.schema';
+import { PaymentMethod, PaymentStatus } from '../enums/order-status.enum';
 import { OrderAccessService } from './order-access.service';
 import { OrderService } from './order.service';
 
@@ -155,6 +156,34 @@ describe('OrderService variant-first checkout', () => {
     );
     expect(context.created[0]).not.toHaveProperty('accessToken');
   });
+
+  it.each([
+    [PaymentMethod.COD, 0, 1198],
+    [PaymentMethod.UPI, 1198, 0],
+    [PaymentMethod.PARTIAL_COD, 359.4, 838.6],
+  ] as const)(
+    'persists the %s online/COD split without changing the Order total',
+    async (method, onlineAmount, codAmount) => {
+      const context = setup();
+      const result = await context.service.create(
+        { ...dto, paymentMethod: method },
+        key,
+      );
+      expect(context.created[0]!.pricing.grandTotal).toBe(1198);
+      expect(context.created[0]!.payment).toMatchObject({
+        method,
+        status: PaymentStatus.PENDING,
+        onlineAmount,
+        codAmount,
+      });
+      expect(result.order.payment).toEqual({
+        method,
+        status: PaymentStatus.PENDING,
+        onlineAmount,
+        codAmount,
+      });
+    },
+  );
 
   it.each([
     { text: '  Exact text\n♥  ' },

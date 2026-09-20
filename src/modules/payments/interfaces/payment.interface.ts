@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import { PaymentAttemptState } from '../enums/payment-attempt-state.enum';
 import { PhonePeWebhookAuthMode } from '../enums/phonepe.enum';
+import { PaymentStatus } from '../../orders/enums/order-status.enum';
 
 export interface NewPaymentAttempt {
   orderId: Types.ObjectId;
@@ -35,6 +36,8 @@ export interface PaymentAttemptResult {
   merchantOrderId: string;
   attempt: number;
   state: PaymentAttemptState;
+  /** Canonical Order payment status; additive to the provider-attempt state. */
+  paymentStatus: PaymentStatus;
   amount: number;
   currency: 'INR';
   expireAt?: Date;

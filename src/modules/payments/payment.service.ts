@@ -2,19 +2,19 @@ import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ERROR_CODES } from '../../common/constants/error-codes.constant';
 import { ApplicationException } from '../../common/exceptions/application.exception';
-import {
-  OrderStatus,
-  PaymentMethod,
-  PaymentStatus,
-} from '../orders/enums/order-status.enum';
+import { OrderStatus, PaymentStatus } from '../orders/enums/order-status.enum';
 import type { OrderPaymentEffect } from '../orders/interfaces/order-payment-effect.interface';
 import type { Order } from '../orders/schemas/order.schema';
 import { OrderService } from '../orders/services/order.service';
 import {
+  calculateOrderPaymentAmounts,
+  hasConsistentSavedPaymentAmounts,
+  isOnlinePaymentMethod,
+} from '../orders/utils/order-payment.util';
+import {
   MERCHANT_ORDER_ID_MAX_LENGTH,
   MERCHANT_ORDER_ID_PATTERN,
   MIN_PAYMENT_AMOUNT_PAISE,
-  PAISE_PER_RUPEE,
   PAYMENT_POLL_INTERVAL_MS,
   PAYMENT_SWEEP_AGE_MS,
   PAYMENT_SWEEP_LIMIT,
@@ -80,7 +80,7 @@ export class PaymentService {
             latest.expireAt > new Date() &&
             latest.tokenUrl
           ) {
-            return this.result(latest, true);
+            return this.result(latest, order.payment.status, true);
           }
           latest = await this.reconcile(latest.merchantOrderId, 'poll');
           if (!terminal(latest.state)) return this.checkoutResult(latest);
@@ -142,7 +142,12 @@ export class PaymentService {
     );
     const latest = await this.payments.findLatest(order._id);
     if (!latest) this.notFound();
-    return this.result(await this.reconcile(latest.merchantOrderId, 'poll'));
+    const payment = await this.reconcile(latest.merchantOrderId, 'poll');
+    const reconciledOrder = await this.orders.getAuthorizedForPayment(
+      orderNumber,
+      rawToken,
+    );
+    return this.result(payment, reconciledOrder.payment.status);
   }
 
   /** Trusted internal entrypoint: all paths confirm canonical provider status. */
@@ -436,13 +441,18 @@ export class PaymentService {
   }
 
   private payableAmount(order: Order): number {
-    if (order.payment.method !== PaymentMethod.PHONEPE)
+    const method = order.payment.method;
+    if (!isOnlinePaymentMethod(method))
       throw new ApplicationException(
         'Order payment method is not supported',
         ERROR_CODES.PAYMENT_METHOD_NOT_SUPPORTED,
         HttpStatus.UNPROCESSABLE_ENTITY,
       );
-    if (order.payment.status === PaymentStatus.PAID) this.alreadyCompleted();
+    if (
+      order.payment.status === PaymentStatus.PAID ||
+      order.payment.status === PaymentStatus.PARTIALLY_PAID
+    )
+      this.alreadyCompleted();
     if (
       order.status !== OrderStatus.PENDING ||
       ![PaymentStatus.PENDING, PaymentStatus.FAILED].includes(
@@ -455,12 +465,19 @@ export class PaymentService {
         HttpStatus.CONFLICT,
       );
     const rupees = order.pricing.grandTotal;
-    const amount = rupees * PAISE_PER_RUPEE;
+    const amounts = calculateOrderPaymentAmounts(rupees, method);
+    const amount = amounts.onlineAmountPaise;
     if (
       order.pricing.currency !== 'INR' ||
       !Number.isSafeInteger(rupees) ||
       !Number.isSafeInteger(amount) ||
-      amount < MIN_PAYMENT_AMOUNT_PAISE
+      amount < MIN_PAYMENT_AMOUNT_PAISE ||
+      !hasConsistentSavedPaymentAmounts(
+        rupees,
+        method,
+        order.payment.onlineAmount,
+        order.payment.codAmount,
+      )
     )
       throw new ApplicationException(
         'Invalid saved payment amount',
@@ -502,12 +519,14 @@ export class PaymentService {
 
   private result(
     payment: Payment,
+    paymentStatus: PaymentStatus,
     includeCheckout = false,
   ): PaymentAttemptResult {
     return {
       merchantOrderId: payment.merchantOrderId,
       attempt: payment.attempt,
       state: payment.state,
+      paymentStatus,
       amount: payment.amount,
       currency: payment.currency,
       expireAt: payment.expireAt,
@@ -533,7 +552,7 @@ export class PaymentService {
         HttpStatus.CONFLICT,
       );
     }
-    return this.result(payment, true);
+    return this.result(payment, PaymentStatus.PENDING, true);
   }
 
   private async requirePayment(id: string): Promise<Payment> {
