@@ -4,6 +4,7 @@ import { Types } from 'mongoose';
 import { createHash } from 'node:crypto';
 import { PhonePeWebhookAuthMode } from '../enums/phonepe.enum';
 import { PaymentAttemptState } from '../enums/payment-attempt-state.enum';
+import { PaymentStatus } from '../../orders/enums/order-status.enum';
 import type {
   NewWebhookEvent,
   PaymentAttemptResult,
@@ -139,6 +140,10 @@ export function paymentResult(
     amount: 119800,
     currency: 'INR',
     state,
+    paymentStatus:
+      state === PaymentAttemptState.COMPLETED
+        ? PaymentStatus.PAID
+        : PaymentStatus.PENDING,
     expireAt: new Date('2026-09-18T18:00:00.000Z'),
     tokenUrl: 'https://checkout.example.test/private',
     attempt: 1,

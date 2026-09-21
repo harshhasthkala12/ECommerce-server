@@ -13,11 +13,7 @@ import { generateOrderNumber } from '../../../shared/utils/order-number.util';
 import { Product, ProductDocument } from '../../product/schemas/product.schema';
 import { CreateOrderDto, CreateOrderItemDto } from '../dto/create-order.dto';
 import { OrderQueryDto } from '../dto/order-query.dto';
-import {
-  OrderStatus,
-  PaymentStatus,
-  PaymentMethod,
-} from '../enums/order-status.enum';
+import { OrderStatus, PaymentStatus } from '../enums/order-status.enum';
 import { ORDER_STATUS_TRANSITIONS } from '../constants/order-status-transitions.constant';
 import type { OrderPaymentEffect } from '../interfaces/order-payment-effect.interface';
 import { ERROR_CODES } from '../../../common/constants/error-codes.constant';
@@ -43,6 +39,13 @@ import {
   lineSubtotal,
   validateVariantPrice,
 } from '../utils/order-pricing.util';
+import {
+  calculateOrderPaymentAmounts,
+  completedPaymentStatus,
+  hasConsistentSavedPaymentAmounts,
+  isOnlinePaymentMethod,
+  OnlinePaymentMethod,
+} from '../utils/order-payment.util';
 
 type CheckoutProduct = Pick<
   Product,
@@ -88,6 +91,10 @@ export class OrderService {
       items,
     );
     const pricing = discount?.pricing ?? calculateOrderPricing(items);
+    const paymentAmounts = calculateOrderPaymentAmounts(
+      pricing.grandTotal,
+      dto.paymentMethod,
+    );
     const now = new Date();
     const data: Partial<Order> = {
       accessTokenHash,
@@ -104,7 +111,12 @@ export class OrderService {
       ...(discount ? { appliedDiscount: discount.appliedDiscount } : {}),
       shipping: dto.shipping,
       billing: dto.billing ?? dto.shipping,
-      payment: { method: dto.paymentMethod, status: PaymentStatus.PENDING },
+      payment: {
+        method: dto.paymentMethod,
+        status: PaymentStatus.PENDING,
+        onlineAmount: paymentAmounts.onlineAmount,
+        codAmount: paymentAmounts.codAmount,
+      },
       status: OrderStatus.PENDING,
       timeline: [{ status: OrderStatus.PENDING, timestamp: now }],
       metadata: dto.metadata ?? {},
@@ -254,17 +266,18 @@ export class OrderService {
   }
 
   async linkPhonePeAttempt(effect: OrderPaymentEffect): Promise<void> {
-    const result = await this.orders.linkPhonePeAttempt(effect);
-    if (result.modifiedCount === 1) return;
     const current = await this.getForPayment(effect.orderId);
+    const method = this.requireMatchingOnlinePayment(current, effect);
+    const result = await this.orders.linkPhonePeAttempt(effect, method);
+    if (result.modifiedCount === 1) return;
+    const latest = await this.getForPayment(effect.orderId);
     if (
-      current.orderNumber === effect.orderNumber &&
-      current.status === OrderStatus.PENDING &&
-      current.payment.method === PaymentMethod.PHONEPE &&
-      current.payment.status === PaymentStatus.PENDING &&
-      current.payment.merchantOrderId === effect.merchantOrderId &&
-      current.pricing.currency === 'INR' &&
-      current.pricing.grandTotal * 100 === effect.amountPaise
+      latest.orderNumber === effect.orderNumber &&
+      latest.status === OrderStatus.PENDING &&
+      latest.payment.method === method &&
+      latest.payment.status === PaymentStatus.PENDING &&
+      latest.payment.merchantOrderId === effect.merchantOrderId &&
+      this.matchesOnlineAmount(latest, effect.amountPaise)
     )
       return;
     throw new ApplicationException(
@@ -277,15 +290,15 @@ export class OrderService {
   /** Validates the declared map and applies status/payment/timeline in one write. */
   async confirmPhonePePayment(effect: OrderPaymentEffect): Promise<boolean> {
     const current = await this.getForPayment(effect.orderId);
-    if (this.isAppliedPhonePePayment(current, effect)) return false;
+    const method = this.requireMatchingOnlinePayment(current, effect);
+    const paymentStatus = completedPaymentStatus(method);
+    if (this.isAppliedPhonePePayment(current, effect, method, paymentStatus))
+      return false;
     if (
       !effect.transactionId ||
       !effect.paidAt ||
       !Number.isFinite(effect.paidAt.getTime()) ||
-      current.orderNumber !== effect.orderNumber ||
-      current.payment.method !== PaymentMethod.PHONEPE ||
-      current.pricing.currency !== 'INR' ||
-      current.pricing.grandTotal * 100 !== effect.amountPaise
+      current.orderNumber !== effect.orderNumber
     ) {
       throw new ApplicationException(
         'Payment does not match the saved Order',
@@ -297,12 +310,16 @@ export class OrderService {
     const result = await this.orders.confirmPhonePePayment(
       effect,
       current.status,
+      method,
+      paymentStatus,
     );
     if (result.modifiedCount === 1) return true;
     if (
       this.isAppliedPhonePePayment(
         await this.getForPayment(effect.orderId),
         effect,
+        method,
+        paymentStatus,
       )
     )
       return false;
@@ -314,15 +331,17 @@ export class OrderService {
   }
 
   async failPhonePePayment(effect: OrderPaymentEffect): Promise<void> {
-    const result = await this.orders.failPhonePePayment(effect);
-    if (result.modifiedCount === 1) return;
     const current = await this.getForPayment(effect.orderId);
+    const method = this.requireMatchingOnlinePayment(current, effect);
+    const result = await this.orders.failPhonePePayment(effect, method);
+    if (result.modifiedCount === 1) return;
+    const latest = await this.getForPayment(effect.orderId);
     if (
-      current.orderNumber === effect.orderNumber &&
-      current.payment.method === PaymentMethod.PHONEPE &&
-      current.payment.merchantOrderId === effect.merchantOrderId &&
-      (current.payment.status === PaymentStatus.FAILED ||
-        current.payment.status === PaymentStatus.PAID)
+      latest.orderNumber === effect.orderNumber &&
+      latest.payment.method === method &&
+      latest.payment.merchantOrderId === effect.merchantOrderId &&
+      (latest.payment.status === PaymentStatus.FAILED ||
+        latest.payment.status === completedPaymentStatus(method))
     )
       return;
     throw new ApplicationException(
@@ -347,15 +366,55 @@ export class OrderService {
   private isAppliedPhonePePayment(
     order: Order,
     effect: OrderPaymentEffect,
+    method: OnlinePaymentMethod,
+    paymentStatus: PaymentStatus,
   ): boolean {
     return (
       order.orderNumber === effect.orderNumber &&
-      order.payment.method === PaymentMethod.PHONEPE &&
-      order.payment.status === PaymentStatus.PAID &&
+      order.payment.method === method &&
+      order.payment.status === paymentStatus &&
       order.payment.merchantOrderId === effect.merchantOrderId &&
       order.payment.transactionId === effect.transactionId &&
       !!order.payment.paidAt &&
       order.payment.paidAt.getTime() === effect.paidAt?.getTime()
+    );
+  }
+
+  private requireMatchingOnlinePayment(
+    order: Order,
+    effect: OrderPaymentEffect,
+  ): OnlinePaymentMethod {
+    const method = order.payment.method;
+    if (
+      !isOnlinePaymentMethod(method) ||
+      order.pricing.currency !== 'INR' ||
+      !this.matchesOnlineAmount(order, effect.amountPaise)
+    ) {
+      throw new ApplicationException(
+        'Payment does not match the saved Order',
+        ERROR_CODES.PAYMENT_AMOUNT_MISMATCH,
+        HttpStatus.CONFLICT,
+      );
+    }
+    return method;
+  }
+
+  private matchesOnlineAmount(order: Order, amountPaise: number): boolean {
+    const method = order.payment.method;
+    if (!isOnlinePaymentMethod(method)) return false;
+    const amounts = calculateOrderPaymentAmounts(
+      order.pricing.grandTotal,
+      method,
+    );
+    return (
+      Number.isSafeInteger(amounts.onlineAmountPaise) &&
+      amounts.onlineAmountPaise === amountPaise &&
+      hasConsistentSavedPaymentAmounts(
+        order.pricing.grandTotal,
+        method,
+        order.payment.onlineAmount,
+        order.payment.codAmount,
+      )
     );
   }
 

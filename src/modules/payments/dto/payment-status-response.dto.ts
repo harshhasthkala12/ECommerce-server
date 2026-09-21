@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PaymentAttemptState } from '../enums/payment-attempt-state.enum';
+import { PaymentStatus } from '../../orders/enums/order-status.enum';
 
 /** Inner data only; ResponseInterceptor supplies the existing outer envelope. */
 export class PaymentStatusResponseDto {
@@ -13,6 +14,12 @@ export class PaymentStatusResponseDto {
   @ApiProperty({ enum: ['INR'] }) currency!: 'INR';
   @ApiPropertyOptional({ type: String, format: 'date-time' }) expireAt?: string;
   @ApiProperty({ enum: PaymentAttemptState }) state!: PaymentAttemptState;
+  @ApiProperty({
+    enum: PaymentStatus,
+    description:
+      'Canonical Order payment status. Partial COD becomes partially_paid after the 30% online charge succeeds.',
+  })
+  paymentStatus!: PaymentStatus;
 }
 export class InitiatePaymentResponseDto extends PaymentStatusResponseDto {
   @ApiProperty({ type: String, format: 'date-time', required: true })

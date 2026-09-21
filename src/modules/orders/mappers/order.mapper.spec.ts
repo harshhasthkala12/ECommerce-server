@@ -7,6 +7,19 @@ import {
 } from '../interfaces/order.interface';
 
 describe('OrderMapper historical compatibility', () => {
+  it('maps the retired PhonePe method to public UPI without exposing internals', () => {
+    const result = OrderMapper.toResponse({
+      items: [],
+      pricing: { grandTotal: 639 },
+      payment: { method: 'phonepe', status: 'paid' },
+    } as unknown as Order);
+    expect(result.payment).toEqual({
+      method: 'upi',
+      status: 'paid',
+      onlineAmount: 639,
+      codAmount: 0,
+    });
+  });
   it('reads historical ID snapshots without a catalog lookup or migration', () => {
     const item: LegacyVariantOrderItem = {
       variantSnapshot: {

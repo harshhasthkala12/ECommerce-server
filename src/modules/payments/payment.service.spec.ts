@@ -4,6 +4,7 @@ import { model, Types } from 'mongoose';
 import { ApplicationException } from '../../common/exceptions/application.exception';
 import { ERROR_CODES } from '../../common/constants/error-codes.constant';
 import {
+  LEGACY_PHONEPE_PAYMENT_METHOD,
   OrderStatus,
   PaymentMethod,
   PaymentStatus,
@@ -161,10 +162,11 @@ function query<T extends object>(
 const canonical = (
   id: string,
   state = 'COMPLETED',
+  amount = 63900,
 ): PhonePeOrderStatusResponse => ({
   orderId: `provider-${id}`,
   state,
-  amount: 63900,
+  amount,
   expireAt: at + 900000,
   paymentDetails:
     state === 'COMPLETED'
@@ -172,7 +174,7 @@ const canonical = (
           {
             state,
             transactionId: `tx-${id}`,
-            amount: 63900,
+            amount,
             paymentMode: 'UPI_INTENT',
             rail: { utr: 'test-utr' },
           },
@@ -198,7 +200,12 @@ function fixture(maxAttempts = 5) {
       orderNumber: `ORD-20260918-${(orderRows.length + 1).toString(16).padStart(12, '0').toUpperCase()}`,
       accessTokenHash: access.hash(token),
       status: OrderStatus.PENDING,
-      payment: { method: PaymentMethod.PHONEPE, status: PaymentStatus.PENDING },
+      payment: {
+        method: PaymentMethod.UPI,
+        status: PaymentStatus.PENDING,
+        onlineAmount: 639,
+        codAmount: 0,
+      },
       pricing: {
         currency: 'INR',
         subtotal: 599,
@@ -431,7 +438,7 @@ describe('PaymentService orchestration and durable recovery', () => {
     expect(f.client.createPayment).toHaveBeenCalledTimes(2);
   });
 
-  it.each([PaymentMethod.COD, PaymentMethod.PARTIAL_COD, PaymentMethod.UPI])(
+  it.each([PaymentMethod.COD])(
     'rejects unsupported %s without touching provider or reservation',
     async (method) => {
       const f = fixture();
@@ -582,11 +589,65 @@ describe('PaymentService orchestration and durable recovery', () => {
     );
     const response = OrderMapper.toResponse(f.order);
     expect(response.payment).toEqual({
-      method: PaymentMethod.PHONEPE,
+      method: PaymentMethod.UPI,
       status: PaymentStatus.PAID,
+      onlineAmount: 639,
+      codAmount: 0,
     });
     expect(response.payment).not.toHaveProperty('merchantOrderId');
     expect(response.payment).not.toHaveProperty('paidAt');
+  });
+
+  it('charges exactly 30% for partial COD and preserves the 70% delivery balance', async () => {
+    const f = fixture();
+    f.order.payment = {
+      method: PaymentMethod.PARTIAL_COD,
+      status: PaymentStatus.PENDING,
+      onlineAmount: 191.7,
+      codAmount: 447.3,
+    };
+    const initiated = await f.service.initiate(f.order.orderNumber, f.token);
+    expect(initiated).toMatchObject({
+      amount: 19170,
+      paymentStatus: PaymentStatus.PENDING,
+    });
+    expect(f.client.createPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 19170 }),
+    );
+    f.client.getOrderStatus.mockResolvedValueOnce(
+      canonical(initiated.merchantOrderId, 'COMPLETED', 19170),
+    );
+    await f.service.reconcile(initiated.merchantOrderId, 'webhook');
+    expect(f.order.payment).toMatchObject({
+      method: PaymentMethod.PARTIAL_COD,
+      status: PaymentStatus.PARTIALLY_PAID,
+      onlineAmount: 191.7,
+      codAmount: 447.3,
+      transactionId: `tx-${initiated.merchantOrderId}`,
+      paidAt: new Date(at),
+    });
+    expect(f.order.pricing.grandTotal).toBe(639);
+    expect(f.order.timeline).toHaveLength(2);
+
+    const polled = await f.service.status(f.order.orderNumber, f.token);
+    expect(polled.paymentStatus).toBe(PaymentStatus.PARTIALLY_PAID);
+    expect(f.order.timeline).toHaveLength(2);
+  });
+
+  it('recovers historical phonepe orders as full UPI payments without exposing the retired method', async () => {
+    const f = fixture();
+    f.order.payment = {
+      method: LEGACY_PHONEPE_PAYMENT_METHOD,
+      status: PaymentStatus.PENDING,
+    };
+    const initiated = await f.service.initiate(f.order.orderNumber, f.token);
+    expect(initiated.amount).toBe(63900);
+    await f.service.reconcile(initiated.merchantOrderId, 'webhook');
+    expect(f.order.payment.status).toBe(PaymentStatus.PAID);
+    expect(OrderMapper.toResponse(f.order).payment).toMatchObject({
+      method: PaymentMethod.UPI,
+      status: PaymentStatus.PAID,
+    });
   });
 
   it('fails pending Payment but leaves the Order retryable', async () => {
@@ -960,7 +1021,7 @@ describe('PaymentService orchestration and durable recovery', () => {
     f.order.pricing.grandTotal = 640;
     await expect(
       f.service.initiate(f.order.orderNumber, f.token),
-    ).rejects.toMatchObject({ errorCode: ERROR_CODES.PAYMENT_AMOUNT_MISMATCH });
+    ).rejects.toMatchObject({ errorCode: ERROR_CODES.INVALID_PAYMENT_AMOUNT });
     expect(row.state).toBe(State.PENDING);
   });
 

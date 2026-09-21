@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import {
+  LEGACY_PHONEPE_PAYMENT_METHOD,
   OrderStatus,
   PaymentMethod,
   PaymentStatus,
@@ -81,8 +82,12 @@ export interface AppliedDiscount {
   value: number;
 }
 export interface OrderPayment {
-  method: PaymentMethod;
+  method: PaymentMethod | typeof LEGACY_PHONEPE_PAYMENT_METHOD;
   status: PaymentStatus;
+  /** Persisted INR amount charged online. */
+  onlineAmount?: number;
+  /** Persisted INR amount remaining for cash on delivery. */
+  codAmount?: number;
   transactionId?: string;
   merchantOrderId?: string;
   paidAt?: Date;

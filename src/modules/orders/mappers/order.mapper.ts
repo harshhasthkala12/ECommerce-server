@@ -4,12 +4,20 @@ import {
   LegacyVariantOrderItem,
   OrderItem,
 } from '../interfaces/order.interface';
+import {
+  calculateOrderPaymentAmounts,
+  publicPaymentMethod,
+} from '../utils/order-payment.util';
 
 export class OrderMapper {
   static toResponse(order: Order): Record<string, unknown> {
     if ('toObject' in order && typeof order.toObject === 'function') {
       order = (order as OrderDocument).toObject<Order>({ flattenMaps: true });
     }
+    const amounts = calculateOrderPaymentAmounts(
+      order.pricing?.grandTotal,
+      order.payment.method,
+    );
     return {
       orderNumber: order.orderNumber,
       status: order.status,
@@ -29,7 +37,12 @@ export class OrderMapper {
         : {}),
       shipping: order.shipping,
       billing: order.billing,
-      payment: { method: order.payment.method, status: order.payment.status },
+      payment: {
+        method: publicPaymentMethod(order.payment.method),
+        status: order.payment.status,
+        onlineAmount: order.payment.onlineAmount ?? amounts.onlineAmount,
+        codAmount: order.payment.codAmount ?? amounts.codAmount,
+      },
       createdAt: order.createdAt,
       updatedAt: order.updatedAt,
     };

@@ -102,8 +102,22 @@ export class OrderPricingResponseDto {
   grandTotal!: number;
 }
 export class OrderPaymentResponseDto {
-  @ApiProperty({ enum: PaymentMethod }) method!: PaymentMethod;
-  @ApiProperty({ enum: PaymentStatus }) status!: PaymentStatus;
+  @ApiProperty({
+    enum: PaymentMethod,
+    description:
+      'UPI is a full online payment implemented using PhonePe. Partial COD charges 30% online through PhonePe; the remaining 70% is collected on delivery.',
+  })
+  method!: PaymentMethod;
+  @ApiProperty({
+    enum: PaymentStatus,
+    description:
+      'Partial COD becomes partially_paid after its online portion succeeds.',
+  })
+  status!: PaymentStatus;
+  @ApiProperty({ description: 'Online amount in INR.' })
+  onlineAmount!: number;
+  @ApiProperty({ description: 'Amount collected on delivery in INR.' })
+  codAmount!: number;
 }
 export class AppliedDiscountResponseDto {
   @ApiProperty() discountId!: string;

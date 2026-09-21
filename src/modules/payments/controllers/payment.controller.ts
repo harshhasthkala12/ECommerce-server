@@ -88,7 +88,7 @@ export class PaymentController {
   @ApiOperation({
     summary: 'Initiate or reuse an authorized PhonePe checkout',
     description:
-      'Amount comes only from saved Order pricing. Standard response envelope applies; this schema describes data only.',
+      'UPI sends the full saved Order amount to PhonePe. Partial COD sends 30%; the remaining 70% is collected on delivery. Standard response envelope applies; this schema describes data only.',
   })
   @ApiBody({ type: InitiatePaymentDto })
   @ApiOkResponse({ type: InitiatePaymentResponseDto })
@@ -114,7 +114,7 @@ export class PaymentController {
   @ApiOperation({
     summary: 'Read canonical payment state within the existing guest scope',
     description:
-      'Reconciles through PaymentService. Standard response envelope applies; this schema describes data only.',
+      'Reconciles through PaymentService and returns the canonical Order payment status, including partially_paid. Standard response envelope applies; this schema describes data only.',
   })
   @ApiOkResponse({ type: PaymentStatusResponseDto })
   async status(

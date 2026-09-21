@@ -7,6 +7,12 @@ import {
   PaymentStatus,
 } from '../enums/order-status.enum';
 import type { OrderPaymentEffect } from '../interfaces/order-payment-effect.interface';
+import type { OnlinePaymentMethod } from '../utils/order-payment.util';
+import {
+  PAISE_PER_RUPEE,
+  PARTIAL_COD_PERCENT,
+  PAYMENT_PERCENT_TOTAL,
+} from '../../payments/constants/payment.constants';
 import { OrderQueryDto, OrderSort } from '../dto/order-query.dto';
 import { Order, OrderDocument } from '../schemas/order.schema';
 
@@ -44,19 +50,22 @@ export class OrderRepository {
     return this.model.findOne({ _id: id }).lean<Order>().exec();
   }
 
-  linkPhonePeAttempt(effect: OrderPaymentEffect) {
+  linkPhonePeAttempt(
+    effect: OrderPaymentEffect,
+    paymentMethod: OnlinePaymentMethod,
+  ) {
     return this.model
       .updateOne(
         {
           _id: effect.orderId,
           orderNumber: effect.orderNumber,
           status: OrderStatus.PENDING,
-          'payment.method': PaymentMethod.PHONEPE,
+          'payment.method': paymentMethod,
           'payment.status': {
             $in: [PaymentStatus.PENDING, PaymentStatus.FAILED],
           },
           'pricing.currency': 'INR',
-          'pricing.grandTotal': effect.amountPaise / 100,
+          'pricing.grandTotal': this.grandTotal(effect, paymentMethod),
         },
         {
           $set: {
@@ -72,6 +81,8 @@ export class OrderRepository {
   confirmPhonePePayment(
     effect: OrderPaymentEffect,
     expectedStatus: OrderStatus,
+    paymentMethod: OnlinePaymentMethod,
+    paymentStatus: PaymentStatus,
   ) {
     return this.model
       .updateOne(
@@ -79,18 +90,18 @@ export class OrderRepository {
           _id: effect.orderId,
           orderNumber: effect.orderNumber,
           status: expectedStatus,
-          'payment.method': PaymentMethod.PHONEPE,
+          'payment.method': paymentMethod,
           'payment.status': {
             $in: [PaymentStatus.PENDING, PaymentStatus.FAILED],
           },
           'payment.merchantOrderId': effect.merchantOrderId,
           'pricing.currency': 'INR',
-          'pricing.grandTotal': effect.amountPaise / 100,
+          'pricing.grandTotal': this.grandTotal(effect, paymentMethod),
         },
         {
           $set: {
             status: OrderStatus.CONFIRMED,
-            'payment.status': PaymentStatus.PAID,
+            'payment.status': paymentStatus,
             'payment.transactionId': effect.transactionId,
             'payment.paidAt': effect.paidAt,
           },
@@ -106,14 +117,17 @@ export class OrderRepository {
       .exec();
   }
 
-  failPhonePePayment(effect: OrderPaymentEffect) {
+  failPhonePePayment(
+    effect: OrderPaymentEffect,
+    paymentMethod: OnlinePaymentMethod,
+  ) {
     return this.model
       .updateOne(
         {
           _id: effect.orderId,
           orderNumber: effect.orderNumber,
           status: OrderStatus.PENDING,
-          'payment.method': PaymentMethod.PHONEPE,
+          'payment.method': paymentMethod,
           'payment.status': PaymentStatus.PENDING,
           'payment.merchantOrderId': effect.merchantOrderId,
         },
@@ -121,6 +135,16 @@ export class OrderRepository {
         { runValidators: true },
       )
       .exec();
+  }
+
+  private grandTotal(
+    effect: OrderPaymentEffect,
+    paymentMethod: OnlinePaymentMethod,
+  ): number {
+    return paymentMethod === PaymentMethod.PARTIAL_COD
+      ? (effect.amountPaise * PAYMENT_PERCENT_TOTAL) /
+          (PARTIAL_COD_PERCENT * PAISE_PER_RUPEE)
+      : effect.amountPaise / PAISE_PER_RUPEE;
   }
   async list(
     accessTokenHash: string,

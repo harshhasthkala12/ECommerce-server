@@ -1,6 +1,6 @@
 # Ecommerce Backend
 
-> Current checkout uses `variantSku` and integer INR rupees. PhonePe converts the persisted Order total to paise once. See the authoritative [payment guide](docs/payments/PAYMENT_MODULE.md) and [go-live/manual verification checklist](docs/payments/PHONEPE_GO_LIVE_GUIDE.md). Historical checkout migration notes do not override the live DTOs/pricing.
+> Current checkout uses `variantSku` and integer INR rupees. PhonePe converts the persisted online amount to paise once: the full total for UPI or 30% for partial COD. See the authoritative [payment guide](docs/payments/PAYMENT_MODULE.md) and [go-live/manual verification checklist](docs/payments/PHONEPE_GO_LIVE_GUIDE.md). Historical checkout migration notes do not override the live DTOs/pricing.
 
 Production-oriented NestJS API for a public ecommerce catalog, hierarchical categories, guest and authenticated checkout, Firebase-backed customer identity, wishlists, order lookup, PhonePe checkout with durable reconciliation, and database health monitoring.
 
@@ -43,7 +43,7 @@ Current boundaries:
 - There is no backend Cart module. The customer website is expected to keep the cart in browser `localStorage` and submit identifiers and quantities at checkout.
 - The Next.js frontend performs Firebase Phone SMS OTP authentication. The backend verifies Firebase ID tokens only; it has no login/OTP/SMS endpoint.
 - The Product and Category modules expose catalog reads only; no creation or administration endpoints exist.
-- Orders retains COD, partial COD and UPI values and adds PhonePe. The Payments module exposes guest-authorized initiation/status and authenticated callbacks, with internal durable recovery. Refunds are manual through the PhonePe Merchant Dashboard.
+- Orders exposes COD, partial COD and UPI. UPI is full online payment implemented using PhonePe; partial COD charges 30% through PhonePe and leaves 70% for delivery. The Payments module exposes guest-authorized initiation/status and authenticated callbacks, with internal durable recovery. Refunds are manual through the PhonePe Merchant Dashboard.
 - Firebase Admin Auth and Storage are initialized once and exported from the isolated Auth module.
 - A separate admin backend is future work.
 
@@ -160,7 +160,7 @@ Purpose: serve active categories, category hierarchy, children, and products acr
 
 Guest checkout uses variantSku, persisted integer-rupee snapshots, the existing shipping rule and signed discount quotes. OrderController exposes create, validate-discount and guest-scoped list/detail. OrderAccessService derives and validates independent 43-character guest bearer tokens; OrderRepository handles authorized/idempotent lookups and unique replay protection. An optional valid Firebase token links a Customer without replacing guest authorization. OrderMapper hides identity, hashes, metadata and payment transaction details, preserving legacy saved-item response compatibility.
 
-The module exports additive methods for authorized payment lookup and guarded PhonePe attempt/paid/failed effects. A conditional paid effect confirms an Order, saves internal transactionId/paidAt and appends one timeline entry. No new Order HTTP contract, fulfillment or cancellation route was added.
+The module exports methods for authorized payment lookup and guarded PhonePe attempt/completion/failure effects. A conditional completion confirms an Order, records `paid` for UPI or `partially_paid` for partial COD, saves internal transactionId/paidAt and appends one timeline entry.
 
 ### Payments Module
 
@@ -234,7 +234,7 @@ Purpose: report process and MongoDB readiness.
 
 ## 5. Database Schemas
 
-Top-level models use timestamps and `versionKey: false`. Live checkout uses catalog variant safe-integer INR rupee prices and preserves rupees in Order snapshots. PaymentService alone converts the saved Order grandTotal to paise for PhonePe.
+Top-level models use timestamps and `versionKey: false`. Live checkout uses catalog variant safe-integer INR rupee prices and preserves rupees in Order snapshots. PaymentService alone converts the saved online amount to paise for PhonePe: full `grandTotal` for UPI or exactly 30% for partial COD.
 
 ### Product (`products`)
 
@@ -302,7 +302,7 @@ All Product embedded schemas, including variants, specify `_id: false`.
 | `pricing`                | OrderPricing    | Required           | Authoritative integer-rupee totals                                    |
 | `shipping`               | OrderAddress    | Required           | Shipping snapshot                                                     |
 | `billing`                | OrderAddress    | Required           | Explicit billing address or copied shipping snapshot                  |
-| `payment`                | OrderPayment    | Required           | Method/status; transactionId, merchantOrderId and paidAt are internal |
+| `payment`                | OrderPayment    | Required           | Method/status and INR online/COD split; transactionId, merchantOrderId and paidAt are internal |
 | `status`                 | OrderStatus     | Default `pending`  | Order lifecycle state                                                 |
 | `timeline`               | OrderTimeline[] | Required           | Status history; starts with pending and timestamp                     |
 | `metadata`               | Mixed object    | Default `{}`       | Optional client metadata accepted by checkout                         |
@@ -316,10 +316,10 @@ Embedded Order documents:
 | OrderItem     | Current writes: variantSnapshot (sku/name/price/attributes/optional imageUrl), quantity, subtotal, optional per-item customization; legacy persisted item formats remain readable |
 | OrderPricing  | `currency` default/enum `INR`; required `subtotal` and `grandTotal`; `discount`, `shippingFee`,                                                                                   |
 | OrderAddress  | required `fullName`, `phone`, `addressLine1`, `city`, `state`, `postalCode`, `country`; optional `email`, `addressLine2`, `landmark`                                              |
-| OrderPayment  | Method cod/partial_cod/upi/phonepe; status pending/paid/failed/refunded; internal transactionId, merchantOrderId and paidAt                                                       |
+| OrderPayment  | Method cod/partial_cod/upi; status pending/partially_paid/paid/failed/refunded; onlineAmount/codAmount in INR; internal transactionId, merchantOrderId and paidAt                    |
 | OrderTimeline | required status and timestamp; optional note                                                                                                                                      |
 
-Supported order statuses are `pending`, `confirmed`, `shipped`, `delivered`, `cancelled`, `failed`, `returned`, and `refunded`. A transition map exists; guarded PhonePe service methods apply paid transitions without adding Order mutation endpoints.
+Supported order statuses are `pending`, `confirmed`, `shipped`, `delivered`, `cancelled`, `failed`, `returned`, and `refunded`. A transition map exists; guarded PhonePe service methods apply UPI/partial-COD completion transitions without adding Order mutation endpoints.
 
 ### Payment and WebhookEvent
 
@@ -558,9 +558,9 @@ Representative Category response data:
 
 #### `POST /orders`
 
-Creates/replays a guest Order. Required Idempotency-Key UUID v4; optional X-Order-Access-Token reuses a guest scope; optional valid Firebase Bearer links a Customer. Required customer, shipping and 1–100 items, each with variantSku and quantity 1–100. Optional customization, billing, paymentMethod (default cod), metadata and existing discountCode/discountQuote. Never send client prices/totals or old productId/variantId checkout fields.
+Creates/replays a guest Order. Required Idempotency-Key UUID v4; optional X-Order-Access-Token reuses a guest scope; optional valid Firebase Bearer links a Customer. Required customer, shipping and 1–100 items, each with variantSku and quantity 1–100. Optional customization, billing, paymentMethod (`cod`, `partial_cod`, or `upi`; default `cod`), metadata and existing discountCode/discountQuote. UPI is a full online payment implemented using PhonePe. Partial COD charges 30% online through PhonePe; the remaining 70% is collected on delivery. Never send client prices/totals or old productId/variantId checkout fields.
 
-Returns HTTP 201 with the standard envelope: data.order (integer INR rupees) and data.accessToken. Store the token privately for later Order/payment reads. Missing/malformed idempotency header is 400; absent/unavailable SKU and customization failures follow the live checkout errors; reuse with a different fingerprint conflicts. See the [current complete create-order example](docs/payments/PHONEPE_GO_LIVE_GUIDE.md#sandbox-verification-first-complete-payment).
+Returns HTTP 201 with the standard envelope: data.order (integer INR rupees, including `payment.onlineAmount` and `payment.codAmount`) and data.accessToken. The original `pricing.grandTotal` is never replaced by the payment split. Store the token privately for later Order/payment reads. Missing/malformed idempotency header is 400; absent/unavailable SKU and customization failures follow the live checkout errors; reuse with a different fingerprint conflicts. See the [current complete create-order example](docs/payments/PHONEPE_GO_LIVE_GUIDE.md#sandbox-verification-first-complete-payment).
 
 #### `POST /orders/validate-discount`
 
@@ -588,8 +588,8 @@ Existing public signed-quote workflow; use the live Swagger DTO for discountCode
 
 | Route                                     | Required authority                          | Success                                                                           |
 | ----------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------- |
-| POST /payments/phonepe/initiate           | X-Order-Access-Token; body only orderNumber | 200 data merchantOrderId/tokenUrl/amount paise/currency/expireAt/state PENDING    |
-| GET /payments/phonepe/status/:orderNumber | X-Order-Access-Token                        | 200 data merchantOrderId/amount/currency/optional expireAt/state; no checkout URL |
+| POST /payments/phonepe/initiate           | X-Order-Access-Token; body only orderNumber | 200 data merchantOrderId/tokenUrl/selected online amount in paise/currency/expireAt/state/paymentStatus |
+| GET /payments/phonepe/status/:orderNumber | X-Order-Access-Token                        | 200 data merchantOrderId/amount/currency/optional expireAt/state/paymentStatus; no checkout URL         |
 | POST /payments/phonepe/webhook            | Configured SHA signature (recommended)      | 200 data.received after durable receipt; processing can defer                     |
 
 Customer routes are Public but always require the independent guest scope, even with valid Firebase. Only the signed callback handler bypasses Firebase parsing. Invalid signatures write nothing; receipt persistence failure returns 503. The existing ResponseInterceptor supplies one success/timestamp/data envelope. No OAuth, refund, admin or public maintenance route is exposed. See [complete errors, schemas and webhook behavior](docs/payments/PAYMENT_MODULE.md#http-response-contracts-and-authentication).
@@ -697,9 +697,9 @@ flowchart TD
 
 ### Guest checkout
 
-The frontend owns its cart and submits variantSku/quantities and required customization. Orders queries variants by SKU, rejects duplicate/absent/unavailable selections, stores variantSnapshot/per-item customization and uses persisted catalog safe-integer rupee prices. Shipping is 40 rupees below pre-discount subtotal 999, otherwise zero; discount resolution uses the existing server-issued signed quote. Billing defaults to shipping. Client totals/prices are rejected. PhonePe uses the saved grandTotal converted to paise once and never recalculates checkout pricing.
+The frontend owns its cart and submits variantSku/quantities and required customization. Orders queries variants by SKU, rejects duplicate/absent/unavailable selections, stores variantSnapshot/per-item customization and uses persisted catalog safe-integer rupee prices. Shipping is 40 rupees below pre-discount subtotal 999, otherwise zero; discount resolution uses the existing server-issued signed quote. Billing defaults to shipping. Client totals/prices are rejected. PhonePe uses the persisted online split converted to paise once and never recalculates checkout pricing.
 
-The browser initiates a phonepe Order through the payment endpoint, opens its private checkout URL and polls authorized server status after return. A redirect alone proves nothing. Poll, signed callback and internal maintenance share one canonical reconciliation engine; valid completion atomically confirms and marks the Order paid once. Unknown provider outcomes retain a reservation for recovery.
+The browser initiates a UPI or partial-COD Order through the PhonePe-backed payment endpoint, opens its private checkout URL and polls authorized server status after return. A redirect alone proves nothing. Poll, signed callback and internal maintenance share one canonical reconciliation engine; valid completion atomically confirms the Order and marks it `paid` or `partially_paid` once. Unknown provider outcomes retain a reservation for recovery.
 
 Idempotency and access:
 
@@ -823,7 +823,7 @@ Implemented controls:
 - A configured global throttler policy of 100 requests per 60 seconds.
 - Server-authoritative checkout pricing and availability checks.
 - Maximum 100 order items and quantity 100 per line.
-- Safe-integer rupee checkout and PhonePe paise conversion/overflow checks.
+- Safe-integer rupee checkout, persisted COD/online splits and PhonePe paise conversion/overflow checks.
 - Guest-authorized payments, handler-specific Firebase callback exemption, raw Buffer signature verification, canonical provider reconciliation and guarded replay-safe Order effects.
 - Guest order scope tokens, hashed credential storage, deterministic idempotency, canonical request fingerprints, unique race protection, and timing-safe comparison support.
 - Sensitive Order fields are excluded from normal Mongoose selections; response mappers omit internal identity/transaction data.
@@ -986,7 +986,7 @@ The image installs with `npm ci`, builds, prunes development packages, copies on
 1. Complete all shared and PhonePe values in .env.example using managed merchant credentials. Both API and one-shot runner validate them at startup. Preserve ORDER_ACCESS_SECRET.
 2. Provision/validate the eight payment indexes in the correct staging/production database. Use Node 22 and the existing Docker image.
 3. Register HTTPS POST /payments/phonepe/webhook in the correct PhonePe Test/Live Mode with SHA username/password and checkout completion/failure events. Ensure platform access and raw bytes/signature headers reach the callback; other Firebase behavior is unchanged.
-4. Create a live-format Order with an available variantSku and paymentMethod phonepe. Initiate with the returned guest token, complete sandbox payment, verify callback, poll and run private recovery without callback. Start with the [step-by-step sandbox guide](docs/payments/PHONEPE_GO_LIVE_GUIDE.md#sandbox-verification-first-complete-payment).
+4. Create live-format Orders with an available variantSku and first `paymentMethod: "upi"`, then `paymentMethod: "partial_cod"`. Initiate with each returned guest token, verify full versus 30% provider amounts, complete sandbox payment, verify callback, poll and run private recovery without callback. Start with the [step-by-step sandbox guide](docs/payments/PHONEPE_GO_LIVE_GUIDE.md#sandbox-verification-first-complete-payment).
 5. Follow the [production checklist, manual matrix and rollback procedure](docs/payments/PHONEPE_GO_LIVE_GUIDE.md). Configure private external recovery with the included maintenance command; no scheduler or maintenance HTTP endpoint exists.
 
 HMAC stays disabled until genuine provider verification. Refunds are handled manually through the Merchant Dashboard; server states are not synchronized after manual refunds. No deployment actions are automatic. See the implementation log for exact current build/lint/unit results and unrelated CI baseline failures.

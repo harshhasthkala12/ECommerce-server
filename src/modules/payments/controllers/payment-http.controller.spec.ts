@@ -25,6 +25,7 @@ import { OrderAccessService } from '../../orders/services/order-access.service';
 import { OrderService } from '../../orders/services/order.service';
 import { PhonePeWebhookAuthMode } from '../enums/phonepe.enum';
 import { PaymentAttemptState } from '../enums/payment-attempt-state.enum';
+import { PaymentStatus } from '../../orders/enums/order-status.enum';
 import { configurePaymentBodyParser } from '../http/payment-body-parser';
 import { PaymentService } from '../payment.service';
 import { PhonePeSignatureService } from '../phonepe-signature.service';
@@ -191,6 +192,7 @@ describe('Payment HTTP surface and security', () => {
         currency: 'INR',
         expireAt: currentResult.expireAt!.toISOString(),
         state: 'PENDING',
+        paymentStatus: PaymentStatus.PENDING,
       },
     });
   });
@@ -287,6 +289,7 @@ describe('Payment HTTP surface and security', () => {
         currency: 'INR',
         expireAt: currentResult.expireAt!.toISOString(),
         state,
+        paymentStatus: currentResult.paymentStatus,
       });
       expect(JSON.stringify(result.body)).not.toMatch(
         /internal|private-tx|private-hash|provider-secret|oauth-secret|tokenUrl|pollInterval|attempt/,
@@ -304,6 +307,21 @@ describe('Payment HTTP surface and security', () => {
     expect(JSON.stringify(result.body)).not.toMatch(
       /hidden|transactionId|accessTokenHash|lastProviderSnapshot|_id/,
     );
+  });
+  it('returns partially_paid from the payment status endpoint without changing attempt state', async () => {
+    currentResult = {
+      ...paymentResult(PaymentAttemptState.COMPLETED),
+      paymentStatus: PaymentStatus.PARTIALLY_PAID,
+      amount: 35940,
+    };
+    const result = await status().expect(200);
+    expect(result.body).toMatchObject({
+      data: {
+        state: PaymentAttemptState.COMPLETED,
+        paymentStatus: PaymentStatus.PARTIALLY_PAID,
+        amount: 35940,
+      },
+    });
   });
   it('production request and callback logs omit credential headers and checkout URLs', async () => {
     await initiate().expect(200);
@@ -609,6 +627,10 @@ describe('Payment HTTP surface and security', () => {
       ]),
     );
     expect(schemas.PaymentStatusResponseDto).toHaveProperty('properties.state');
+    expect(schemas.PaymentStatusResponseDto).toHaveProperty(
+      'properties.paymentStatus.enum',
+      ['pending', 'partially_paid', 'paid', 'failed', 'refunded'],
+    );
     expect(schemas.PaymentStatusResponseDto).not.toHaveProperty(
       'properties.data',
     );

@@ -1,10 +1,9 @@
 export const PAYMENT_STATUS = {
   PENDING: 'pending',
-  AUTHORIZED: 'authorized',
+  PARTIALLY_PAID: 'partially_paid',
   PAID: 'paid',
   FAILED: 'failed',
   REFUNDED: 'refunded',
-  PARTIALLY_REFUNDED: 'partially_refunded',
 } as const;
 
 export type PaymentStatus =
