@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { ClientSession, Model, Types } from 'mongoose';
 import {
   OrderStatus,
   PaymentMethod,
@@ -25,6 +25,44 @@ export class OrderRepository {
   create(data: Partial<Order>): Promise<OrderDocument> {
     return this.model.create(data);
   }
+
+  async findClaimableGuestOrderIds(
+    phone: string,
+    session: ClientSession,
+  ): Promise<Types.ObjectId[]> {
+    const orders = await this.model
+      .find({
+        'customer.guestPhone': phone,
+        'customer.customerId': { $exists: false },
+      })
+      .select('_id')
+      .session(session)
+      .lean<Array<{ _id: Types.ObjectId }>>()
+      .exec();
+    return orders.map((order) => order._id);
+  }
+
+  async claimGuestOrders(
+    phone: string,
+    customerId: Types.ObjectId,
+    orderIds: Types.ObjectId[],
+    session: ClientSession,
+  ): Promise<number> {
+    if (!orderIds.length) return 0;
+    const result = await this.model
+      .updateMany(
+        {
+          _id: { $in: orderIds },
+          'customer.guestPhone': phone,
+          'customer.customerId': { $exists: false },
+        },
+        { $set: { 'customer.customerId': customerId } },
+        { session, runValidators: true },
+      )
+      .exec();
+    return result.modifiedCount;
+  }
+
   findByIdempotency(
     accessTokenHash: string,
     idempotencyKeyHash: string,

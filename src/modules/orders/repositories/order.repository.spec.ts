@@ -1,10 +1,12 @@
 import { OrderRepository } from './order.repository';
 import { OrderQueryDto, OrderSort } from '../dto/order-query.dto';
 import { OrderStatus } from '../enums/order-status.enum';
+import { Types } from 'mongoose';
 
 function setup() {
   const query = {
     select: jest.fn(),
+    session: jest.fn(),
     lean: jest.fn(),
     sort: jest.fn(),
     skip: jest.fn(),
@@ -17,6 +19,7 @@ function setup() {
     query.sort,
     query.skip,
     query.limit,
+    query.session,
   ])
     method.mockReturnValue(query);
   const model = {
@@ -26,6 +29,9 @@ function setup() {
       .fn()
       .mockReturnValue({ exec: jest.fn().mockResolvedValue(1) }),
     create: jest.fn(),
+    updateMany: jest.fn().mockReturnValue({
+      exec: jest.fn().mockResolvedValue({ modifiedCount: 0 }),
+    }),
   };
   return { repository: new OrderRepository(model as never), model, query };
 }
@@ -72,5 +78,43 @@ describe('OrderRepository preserved access and idempotency', () => {
     expect(query.sort).toHaveBeenCalledWith({ createdAt: 1 });
     expect(query.skip).toHaveBeenCalledWith(5);
     expect(query.limit).toHaveBeenCalledWith(5);
+  });
+
+  it('finds only unowned guest orders for the exact verified phone', async () => {
+    const { repository, model, query } = setup();
+    const session = {} as never;
+
+    await repository.findClaimableGuestOrderIds('+919876543210', session);
+
+    expect(model.find).toHaveBeenCalledWith({
+      'customer.guestPhone': '+919876543210',
+      'customer.customerId': { $exists: false },
+    });
+    expect(query.select).toHaveBeenCalledWith('_id');
+    expect(query.session).toHaveBeenCalledWith(session);
+  });
+
+  it('sets only customer ownership while preserving the guest snapshot', async () => {
+    const { repository, model } = setup();
+    const session = {} as never;
+    const customerId = new Types.ObjectId();
+    const orderIds = [new Types.ObjectId()];
+
+    await repository.claimGuestOrders(
+      '+919876543210',
+      customerId,
+      orderIds,
+      session,
+    );
+
+    expect(model.updateMany).toHaveBeenCalledWith(
+      {
+        _id: { $in: orderIds },
+        'customer.guestPhone': '+919876543210',
+        'customer.customerId': { $exists: false },
+      },
+      { $set: { 'customer.customerId': customerId } },
+      { session, runValidators: true },
+    );
   });
 });

@@ -9,13 +9,15 @@ import {
   Customer,
   CustomerDocument,
 } from '../../customers/schemas/customer.schema';
+import { OrderClaimService } from '../../orders/services/order-claim.service';
 
 @Injectable()
 export class AuthenticatedCustomerService {
   constructor(
     @InjectModel(Customer.name)
     private readonly customers: Model<CustomerDocument>,
-  ) { }
+    private readonly orderClaims: OrderClaimService,
+  ) {}
 
   async findOrCreate(identity: FirebaseIdentity): Promise<AuthenticatedUser> {
     // 1. First try by Firebase UID
@@ -47,6 +49,11 @@ export class AuthenticatedCustomerService {
         });
       }
     }
+
+    await this.orderClaims.claimGuestOrders({
+      _id: customer._id,
+      phone: identity.phone,
+    });
 
     return {
       customerId: customer._id.toString(),

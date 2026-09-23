@@ -8,6 +8,7 @@ import { OrderAccessService } from './services/order-access.service';
 import { OrderService } from './services/order.service';
 import { OrderDiscountService } from './services/order-discount.service';
 import { CustomersModule } from '../customers/customers.module';
+import { OrderClaimService } from './services/order-claim.service';
 @Module({
   imports: [
     CustomersModule,
@@ -21,8 +22,9 @@ import { CustomersModule } from '../customers/customers.module';
     OrderRepository,
     OrderAccessService,
     OrderDiscountService,
+    OrderClaimService,
     OrderService,
   ],
-  exports: [OrderService],
+  exports: [OrderClaimService, OrderService],
 })
 export class OrdersModule {}

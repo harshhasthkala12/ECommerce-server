@@ -12,9 +12,11 @@ import { FirebaseAuthGuard } from './guards/firebase-auth.guard';
 import { AuthenticatedCustomerService } from './services/authenticated-customer.service';
 import { FirebaseStorageService } from './services/firebase-storage.service';
 import { FirebaseTokenService } from './services/firebase-token.service';
+import { OrdersModule } from '../orders/orders.module';
 
 @Module({
   imports: [
+    OrdersModule,
     MongooseModule.forFeature([
       { name: Customer.name, schema: CustomerSchema },
     ]),
