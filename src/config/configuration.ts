@@ -42,6 +42,7 @@ export default (): ApplicationConfig => ({
     'https://harshhasthkala--harsh-hasthkala-c2d79.asia-southeast1.hosted.app',
     'http://localhost:3000',
     'http://127.0.0.1:3000',
+    'https://harshhasthkala.com'
   ],
   orderAccessSecret: process.env.ORDER_ACCESS_SECRET ?? '',
   phonepe: {
