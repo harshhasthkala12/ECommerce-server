@@ -17,6 +17,7 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { WishlistModule } from './modules/wishlist/wishlist.module';
 import { PaymentsModule } from './modules/payments/payments.module';
+import { BlogsModule } from './modules/blogs/blogs.module';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
     CustomersModule,
     WishlistModule,
     PaymentsModule,
+    BlogsModule,
   ],
   providers: [
     { provide: APP_PIPE, useClass: GlobalValidationPipe },
