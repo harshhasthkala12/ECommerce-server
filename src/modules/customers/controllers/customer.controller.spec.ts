@@ -21,7 +21,7 @@ describe('CustomerController', () => {
       new DocumentBuilder()
         .setTitle('test')
         .setVersion('1')
-        .addBearerAuth({}, 'firebase-auth')
+        .addBearerAuth({ type: 'http', scheme: 'bearer' }, 'firebase-auth')
         .build(),
     );
     expect(Object.keys(document.paths).sort()).toEqual([

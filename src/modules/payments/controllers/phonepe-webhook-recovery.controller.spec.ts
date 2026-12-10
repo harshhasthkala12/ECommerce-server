@@ -48,6 +48,8 @@ describe('Webhook acknowledgement and durable recovery', () => {
     await jest.advanceTimersByTimeAsync(PAYMENT_WEBHOOK_ACK_BUDGET_MS);
     await expect(delivery).resolves.toEqual({ received: true });
     const event = [...fixture.rows.values()][0];
+    expect(event).toBeDefined();
+    if (!event) throw new Error('Expected stored webhook event');
     expect(event.processed).toBe(false);
     expect(event.processingLeaseUntil).toBeDefined();
     // Recovery cannot steal a live lease.
@@ -115,6 +117,8 @@ describe('Webhook acknowledgement and durable recovery', () => {
     reject(new Error('private-guest-token private-oauth-token'));
     await jest.advanceTimersByTimeAsync(0);
     const event = [...fixture.rows.values()][0];
+    expect(event).toBeDefined();
+    if (!event) throw new Error('Expected stored webhook event');
     expect(event).toMatchObject({
       processed: false,
       processingError: ERROR_CODES.PAYMENT_WEBHOOK_PROCESSING_FAILED,
@@ -131,7 +135,7 @@ describe('Webhook acknowledgement and durable recovery', () => {
     await expect(fixture.controller.webhook(req())).resolves.toEqual({
       received: true,
     });
-    expect([...fixture.rows.values()][0].processed).toBe(false);
+    expect([...fixture.rows.values()][0]?.processed).toBe(false);
     await expect(
       fixture.controller.recoverUnprocessedEvents(),
     ).resolves.toEqual({ processed: 1, deferred: 0 });
@@ -147,7 +151,7 @@ describe('Webhook acknowledgement and durable recovery', () => {
     await expect(fixture.controller.webhook(req())).resolves.toEqual({
       received: true,
     });
-    expect([...fixture.rows.values()][0].processingLeaseUntil).toBeDefined();
+    expect([...fixture.rows.values()][0]?.processingLeaseUntil).toBeDefined();
     await jest.advanceTimersByTimeAsync(
       PAYMENT_WEBHOOK_PROCESSING_LEASE_MS + 1,
     );
@@ -158,7 +162,7 @@ describe('Webhook acknowledgement and durable recovery', () => {
   it('modifiedCount zero keeps an unacknowledged marker recoverable', async () => {
     fixture.events.markProcessed.mockResolvedValueOnce({ modifiedCount: 0 });
     await fixture.controller.webhook(req());
-    expect([...fixture.rows.values()][0].processed).toBe(false);
+    expect([...fixture.rows.values()][0]?.processed).toBe(false);
     await expect(
       fixture.controller.recoverUnprocessedEvents(),
     ).resolves.toEqual({ processed: 1, deferred: 0 });

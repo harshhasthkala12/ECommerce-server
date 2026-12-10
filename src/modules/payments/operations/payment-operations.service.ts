@@ -1,6 +1,8 @@
-import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { ApplicationException } from '../../../common/exceptions/application.exception';
+import type { EmailSweepResult } from '../../notifications/interfaces/mail.interface';
+import { OrderEmailService } from '../../notifications/services/order-email.service';
 import {
   PAYMENT_SWEEP_AGE_MS,
   PAYMENT_SWEEP_LIMIT,
@@ -15,7 +17,8 @@ export interface PaymentMaintenanceOptions {
 export interface PaymentMaintenanceResult {
   attempts?: { examined: number; succeeded: number; failed: number };
   webhooks?: { processed: number; deferred: number };
-  failedStages: ('attempts' | 'webhooks')[];
+  emails?: EmailSweepResult;
+  failedStages: ('attempts' | 'webhooks' | 'emails')[];
   durationMs: number;
 }
 
@@ -48,6 +51,7 @@ export class PaymentOperationsService {
   constructor(
     private readonly payments: PaymentService,
     private readonly modules: ModuleRef,
+    @Optional() private readonly orderEmails?: OrderEmailService,
   ) {}
 
   runBatch(
@@ -94,6 +98,14 @@ export class PaymentOperationsService {
       result.failedStages.push('webhooks');
       this.failedStage('webhooks');
     }
+    if (this.orderEmails) {
+      try {
+        result.emails = await this.orderEmails.processDue(options.limit);
+      } catch {
+        result.failedStages.push('emails');
+        this.failedStage('emails');
+      }
+    }
     result.durationMs = Date.now() - started;
     this.logger.log({
       operation: 'payment.maintenance.batch',
@@ -103,7 +115,7 @@ export class PaymentOperationsService {
     });
     return result;
   }
-  private failedStage(stage: 'attempts' | 'webhooks'): void {
+  private failedStage(stage: 'attempts' | 'webhooks' | 'emails'): void {
     this.logger.warn({
       operation: 'payment.maintenance.stage.failed',
       path: 'operations',

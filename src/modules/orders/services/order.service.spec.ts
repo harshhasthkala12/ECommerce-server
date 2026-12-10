@@ -9,6 +9,7 @@ import { Order, OrderSchema } from '../schemas/order.schema';
 import { PaymentMethod, PaymentStatus } from '../enums/order-status.enum';
 import { OrderAccessService } from './order-access.service';
 import { OrderService } from './order.service';
+import { OrderEmailService } from '../../notifications/services/order-email.service';
 
 const variant = {
   sku: 'TEA-SMALL',
@@ -49,7 +50,9 @@ const dto: CreateOrderDto = Object.assign(new CreateOrderDto(), {
 });
 const OrderModel = model<Order>('CheckoutServiceTestOrder', OrderSchema);
 
-function setup(products = [product]) {
+type TestCatalogProduct = Omit<typeof product, 'status'> & { status: string };
+
+function setup(products: TestCatalogProduct[] = [product]) {
   const created: Order[] = [];
   const config = new ConfigService({
     orderAccessSecret: 'unit-test-secret-not-for-production-123456789',
@@ -81,6 +84,14 @@ function setup(products = [product]) {
   query.lean.mockReturnValue(query);
   const productModel = { find: jest.fn().mockReturnValue(query) };
   const customers = { addOrder: jest.fn().mockResolvedValue(undefined) };
+  const orderEmails = {
+    enqueueAndDispatchOrderConfirmation: jest
+      .fn<Promise<void>, [Order]>()
+      .mockResolvedValue(undefined),
+    enqueueAndDispatchByOrderId: jest
+      .fn<Promise<void>, [Types.ObjectId]>()
+      .mockResolvedValue(undefined),
+  };
   return {
     service: new OrderService(
       repository as never,
@@ -88,12 +99,14 @@ function setup(products = [product]) {
       customers as never,
       productModel as never,
       { resolve: jest.fn().mockResolvedValue(undefined) } as never,
+      orderEmails as unknown as OrderEmailService,
     ),
     repository,
     productModel,
     created,
     customers,
     access,
+    orderEmails,
   };
 }
 function customized(customization: OrderItemCustomization): CreateOrderDto {
@@ -619,4 +632,49 @@ describe('OrderService variant-first checkout', () => {
     expect(result.meta).toMatchObject({ page: 2, limit: 5, totalItems: 0 });
     expect(context.productModel.find).not.toHaveBeenCalled();
   });
+
+  it('triggers confirmation email once for new COD orders and never on idempotent replay', async () => {
+    const context = setup();
+    const codDto = Object.assign(new CreateOrderDto(), {
+      ...dto,
+      paymentMethod: PaymentMethod.COD,
+    });
+
+    await context.service.create(codDto, key);
+    expect(
+      context.orderEmails.enqueueAndDispatchOrderConfirmation,
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      context.orderEmails.enqueueAndDispatchOrderConfirmation,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderNumber: context.created[0]!.orderNumber,
+      }),
+    );
+
+    context.repository.findByIdempotency.mockResolvedValue(context.created[0]!);
+    await context.service.create(codDto, key);
+    expect(
+      context.orderEmails.enqueueAndDispatchOrderConfirmation,
+    ).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([PaymentMethod.UPI, PaymentMethod.PARTIAL_COD])(
+    'does not trigger confirmation email at order creation for %s',
+    async (paymentMethod) => {
+      const context = setup();
+      const onlineDto = Object.assign(new CreateOrderDto(), {
+        ...dto,
+        paymentMethod,
+      });
+
+      await context.service.create(onlineDto, key);
+      expect(
+        context.orderEmails.enqueueAndDispatchOrderConfirmation,
+      ).not.toHaveBeenCalled();
+      expect(
+        context.orderEmails.enqueueAndDispatchByOrderId,
+      ).not.toHaveBeenCalled();
+    },
+  );
 });

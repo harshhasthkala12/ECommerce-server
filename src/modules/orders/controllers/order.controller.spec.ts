@@ -10,7 +10,7 @@ import { ResponseInterceptor } from '../../../common/interceptors/response.inter
 import { AllExceptionsFilter } from '../../../common/filters/all-exceptions.filter';
 
 describe('OrderController contract', () => {
-  let app: INestApplication;
+  let app: INestApplication<Server>;
   const service = { create: jest.fn(), list: jest.fn(), detail: jest.fn() };
   const validBody = {
     customer: { name: 'A', phone: '+919876543210' },
@@ -43,7 +43,7 @@ describe('OrderController contract', () => {
       order: { orderNumber: 'ORD-test' },
       accessToken: 'a'.repeat(43),
     });
-    await request(app.getHttpServer<Server>() as Server)
+    await request(app.getHttpServer())
       .post('/orders')
       .set('Idempotency-Key', '86b155a8-7ce8-4fb6-81bd-f183caee6478')
       .send({
@@ -105,7 +105,7 @@ describe('OrderController contract', () => {
   ])(
     'rejects invalid or obsolete contract before service: %j',
     async (body) => {
-      await request(app.getHttpServer<Server>() as Server)
+      await request(app.getHttpServer())
         .post('/orders')
         .set('Idempotency-Key', '86b155a8-7ce8-4fb6-81bd-f183caee6478')
         .send(body)
@@ -116,7 +116,7 @@ describe('OrderController contract', () => {
   it.each([undefined, 'bad-key', '86b155a8-7ce8-1fb6-81bd-f183caee6478'])(
     'preserves required UUID-v4 idempotency header: %s',
     async (key) => {
-      const pending = request(app.getHttpServer<Server>() as Server)
+      const pending = request(app.getHttpServer())
         .post('/orders')
         .send(validBody);
       if (key) pending.set('Idempotency-Key', key);
@@ -170,7 +170,7 @@ describe('OrderController contract', () => {
   it('rejects an empty cart', () =>
     // Nest exposes the adapter server as `any`; supertest validates it at runtime.
 
-    request(app.getHttpServer<Server>() as Server)
+    request(app.getHttpServer())
       .post('/orders')
       .set('Idempotency-Key', '86b155a8-7ce8-4fb6-81bd-f183caee6478')
       .send({
@@ -188,7 +188,7 @@ describe('OrderController contract', () => {
       })
       .expect(400));
   it('rejects invalid quantity and unknown total fields', () =>
-    request(app.getHttpServer<Server>() as Server)
+    request(app.getHttpServer())
       .post('/orders')
       .set('Idempotency-Key', '86b155a8-7ce8-4fb6-81bd-f183caee6478')
       .send({
@@ -214,7 +214,7 @@ describe('OrderController contract', () => {
     { spotifyLink: null },
     { images: ['https://example.com/a.png'] },
   ])('rejects invalid customization input', (customization) =>
-    request(app.getHttpServer<Server>() as Server)
+    request(app.getHttpServer())
       .post('/orders')
       .set('Idempotency-Key', '86b155a8-7ce8-4fb6-81bd-f183caee6478')
       .send({

@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { isURL } from 'class-validator';
 import { createHash } from 'node:crypto';
@@ -13,7 +13,11 @@ import { generateOrderNumber } from '../../../shared/utils/order-number.util';
 import { Product, ProductDocument } from '../../product/schemas/product.schema';
 import { CreateOrderDto, CreateOrderItemDto } from '../dto/create-order.dto';
 import { OrderQueryDto } from '../dto/order-query.dto';
-import { OrderStatus, PaymentStatus } from '../enums/order-status.enum';
+import {
+  OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
+} from '../enums/order-status.enum';
 import { ORDER_STATUS_TRANSITIONS } from '../constants/order-status-transitions.constant';
 import type { OrderPaymentEffect } from '../interfaces/order-payment-effect.interface';
 import { ERROR_CODES } from '../../../common/constants/error-codes.constant';
@@ -29,6 +33,7 @@ import { OrderDiscountService } from './order-discount.service';
 import { ValidateDiscountDto } from '../dto/validate-discount.dto';
 import type { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 import { CustomerService } from '../../customers/services/customer.service';
+import { OrderEmailService } from '../../notifications/services/order-email.service';
 import {
   MAX_ORDER_QUANTITY,
   SPOTIFY_LINK_PATTERN,
@@ -63,6 +68,8 @@ export class OrderService {
     @InjectModel(Product.name)
     private readonly products: Model<ProductDocument>,
     private readonly discounts: OrderDiscountService,
+    @Optional()
+    private readonly orderEmails?: OrderEmailService,
   ) {}
 
   async create(
@@ -155,6 +162,9 @@ export class OrderService {
         );
       }
       await this.linkCustomer(order, user);
+      if (order.payment.method === PaymentMethod.COD && this.orderEmails) {
+        await this.orderEmails.enqueueAndDispatchOrderConfirmation(order);
+      }
       return { order: OrderMapper.toResponse(order), accessToken: rawToken };
     }
     throw new ApplicationException(
@@ -292,8 +302,12 @@ export class OrderService {
     const current = await this.getForPayment(effect.orderId);
     const method = this.requireMatchingOnlinePayment(current, effect);
     const paymentStatus = completedPaymentStatus(method);
-    if (this.isAppliedPhonePePayment(current, effect, method, paymentStatus))
+    if (this.isAppliedPhonePePayment(current, effect, method, paymentStatus)) {
+      if (this.orderEmails) {
+        await this.orderEmails.enqueueAndDispatchByOrderId(effect.orderId);
+      }
       return false;
+    }
     if (
       !effect.transactionId ||
       !effect.paidAt ||
@@ -313,7 +327,12 @@ export class OrderService {
       method,
       paymentStatus,
     );
-    if (result.modifiedCount === 1) return true;
+    if (result.modifiedCount === 1) {
+      if (this.orderEmails) {
+        await this.orderEmails.enqueueAndDispatchByOrderId(effect.orderId);
+      }
+      return true;
+    }
     if (
       this.isAppliedPhonePePayment(
         await this.getForPayment(effect.orderId),
@@ -321,8 +340,12 @@ export class OrderService {
         method,
         paymentStatus,
       )
-    )
+    ) {
+      if (this.orderEmails) {
+        await this.orderEmails.enqueueAndDispatchByOrderId(effect.orderId);
+      }
       return false;
+    }
     throw new ApplicationException(
       'Order payment update conflicted; reconciliation will retry',
       ERROR_CODES.PAYMENT_PERSISTENCE_CONFLICT,

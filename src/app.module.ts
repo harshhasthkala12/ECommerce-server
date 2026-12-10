@@ -18,6 +18,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { WishlistModule } from './modules/wishlist/wishlist.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { BlogsModule } from './modules/blogs/blogs.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { BlogsModule } from './modules/blogs/blogs.module';
     WishlistModule,
     PaymentsModule,
     BlogsModule,
+    NotificationsModule,
   ],
   providers: [
     { provide: APP_PIPE, useClass: GlobalValidationPipe },

@@ -105,7 +105,7 @@ export class OrderController {
       );
     return this.service.create(dto, key, token, user);
   }
-  
+
   @Get()
   @ApiOperation({ summary: 'List orders in the supplied guest access scope' })
   @ApiHeader({ name: 'X-Order-Access-Token', required: true })

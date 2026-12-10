@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
 import { OrdersModule } from '../orders/orders.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { PhonePeClientService } from './phonepe-client.service';
 import { PaymentService } from './payment.service';
 import { PaymentOperationsService } from './operations/payment-operations.service';
@@ -24,6 +25,7 @@ import {
 @Module({
   imports: [
     OrdersModule,
+    NotificationsModule,
     MongooseModule.forFeature([
       { name: Payment.name, schema: PaymentSchema },
       { name: WebhookEvent.name, schema: WebhookEventSchema },

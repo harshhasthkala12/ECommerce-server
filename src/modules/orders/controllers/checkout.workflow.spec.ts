@@ -23,7 +23,7 @@ const OrderModel = model<Order>('WorkflowOrder', OrderSchema);
 
 /** Exercises real HTTP/DTO/service/crypto/schema/mapper; DB operations are in memory. */
 describe('Guest checkout workflow', () => {
-  let app: INestApplication;
+  let app: INestApplication<Server>;
   let products: Product[];
   let saved: Order[];
   const key = '86b155a8-7ce8-4fb6-81bd-f183caee6478';
@@ -93,7 +93,7 @@ describe('Guest checkout workflow', () => {
         OrderAccessService,
         {
           provide: OrderDiscountService,
-          useValue: { resolve: async () => undefined },
+          useValue: { resolve: () => Promise.resolve(undefined) },
         },
         { provide: ConfigService, useValue: config },
         { provide: OrderRepository, useValue: repository },
@@ -161,8 +161,8 @@ describe('Guest checkout workflow', () => {
       ],
     };
   }
-  function submit(body: unknown) {
-    return request(app.getHttpServer<Server>() as Server)
+  function submit(body: string | Record<string, unknown>) {
+    return request(app.getHttpServer())
       .post('/orders')
       .set('Idempotency-Key', key)
       .send(body);
@@ -212,14 +212,14 @@ describe('Guest checkout workflow', () => {
       items: [{ ...body.items[0]!, customization: { text: 'Changed' } }],
     }).expect(409);
     const number = firstBody.data.order.orderNumber;
-    const detail = await request(app.getHttpServer<Server>() as Server)
+    const detail = await request(app.getHttpServer())
       .get(`/orders/${number}`)
       .set('X-Order-Access-Token', token)
       .expect(200);
     expect((detail.body as { data: unknown }).data).toEqual(
       firstBody.data.order,
     );
-    const list = await request(app.getHttpServer<Server>() as Server)
+    const list = await request(app.getHttpServer())
       .get('/orders')
       .set('X-Order-Access-Token', token)
       .expect(200);
@@ -227,10 +227,8 @@ describe('Guest checkout workflow', () => {
       success: true,
       data: { meta: { totalItems: 1 }, items: [firstBody.data.order] },
     });
-    await request(app.getHttpServer<Server>() as Server)
-      .get(`/orders/${number}`)
-      .expect(401);
-    await request(app.getHttpServer<Server>() as Server)
+    await request(app.getHttpServer()).get(`/orders/${number}`).expect(401);
+    await request(app.getHttpServer())
       .get(`/orders/${number}`)
       .set('X-Order-Access-Token', 'b'.repeat(43))
       .expect(404);

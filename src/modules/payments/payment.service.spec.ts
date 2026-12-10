@@ -12,8 +12,18 @@ import {
 import { OrderRepository } from '../orders/repositories/order.repository';
 import { OrderAccessService } from '../orders/services/order-access.service';
 import { OrderService } from '../orders/services/order.service';
+import { calculateOrderPaymentAmounts } from '../orders/utils/order-payment.util';
 import type { Order } from '../orders/schemas/order.schema';
 import { OrderMapper } from '../orders/mappers/order.mapper';
+import {
+  EmailOutboxStatus,
+  EmailOutboxType,
+} from '../notifications/enums/email-outbox.enum';
+import type { SendMailOptions } from '../notifications/interfaces/mail.interface';
+import { EmailOutboxRepository } from '../notifications/repositories/email-outbox.repository';
+import type { EmailOutbox } from '../notifications/schemas/email-outbox.schema';
+import { OrderEmailService } from '../notifications/services/order-email.service';
+import { SmtpMailerService } from '../notifications/services/smtp-mailer.service';
 import { PaymentService } from './payment.service';
 import { PaymentAttemptState as State } from './enums/payment-attempt-state.enum';
 import type { NewPaymentAttempt } from './interfaces/payment.interface';
@@ -1044,5 +1054,408 @@ describe('PaymentService orchestration and durable recovery', () => {
       'synthetic-order-secret',
     ])
       expect(logged).not.toContain(secret);
+  });
+});
+
+describe('PhonePe payment confirmation emails and race safety', () => {
+  let log: jest.SpiedFunction<Logger['log']>;
+  let warn: jest.SpiedFunction<Logger['warn']>;
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: at });
+    log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  function emailIntegratedFixture(
+    method: PaymentMethod.UPI | PaymentMethod.PARTIAL_COD = PaymentMethod.UPI,
+  ) {
+    const mailConfig = {
+      smtp: {
+        host: 'smtp.example.test',
+        port: 465,
+        secure: true,
+        user: 'orders@example.test',
+        pass: 'test-smtp-pass',
+      },
+      fromName: 'Harsh Hasthkala',
+      fromAddress: 'orders@example.test',
+      adminAccount: 'admin@example.test',
+      siteUrl: 'https://harshhasthkala.com',
+      maxAttempts: 5,
+      leaseMs: 120_000,
+    };
+    const config = new ConfigService({
+      orderAccessSecret: 'synthetic-order-secret-not-for-production',
+      phonepe: {
+        maxAttempts: 5,
+        redirectUrlBase: 'https://shop.example.test/status',
+        paymentExpirySeconds: 900,
+      },
+      mail: mailConfig,
+    });
+    const access = new OrderAccessService(config);
+    const token = access.derive('email-fixture');
+    const { onlineAmount, codAmount, onlineAmountPaise } =
+      calculateOrderPaymentAmounts(639, method);
+
+    const order = {
+      _id: new Types.ObjectId(),
+      orderNumber: 'ORD-20260918-EMAIL0000001',
+      accessTokenHash: access.hash(token),
+      status: OrderStatus.PENDING,
+      customer: {
+        customerName: 'Meera Nair',
+        guestEmail: 'meera@example.com',
+        guestPhone: '+919876543210',
+      },
+      shipping: {
+        fullName: 'Meera Nair',
+        phone: '+919876543210',
+        email: 'meera@example.com',
+        addressLine1: '22 Artisan Lane',
+        city: 'Kochi',
+        state: 'KL',
+        postalCode: '682001',
+        country: 'IN',
+      },
+      billing: {
+        fullName: 'Meera Nair',
+        phone: '+919876543210',
+        email: 'meera@example.com',
+        addressLine1: '22 Artisan Lane',
+        city: 'Kochi',
+        state: 'KL',
+        postalCode: '682001',
+        country: 'IN',
+      },
+      payment: {
+        method,
+        status: PaymentStatus.PENDING,
+        onlineAmount,
+        codAmount,
+        merchantOrderId: 'ORD-20260918-EMAIL0000001-1',
+      },
+      pricing: {
+        currency: 'INR',
+        subtotal: 599,
+        shippingFee: 40,
+        discount: 0,
+        grandTotal: 639,
+      },
+      timeline: [{ status: OrderStatus.PENDING, timestamp: new Date(at) }],
+      items: [
+        {
+          variantSnapshot: {
+            sku: 'HHK-LAMP-01',
+            name: 'Brass Diya',
+            price: 599,
+            attributes: {},
+          },
+          quantity: 1,
+          subtotal: 599,
+        },
+      ],
+    } as unknown as Order;
+
+    const orderRows: Order[] = [order];
+    const paymentRows: Payment[] = [
+      Object.assign(
+        new PaymentModel({
+          orderId: order._id,
+          orderNumber: order.orderNumber,
+          merchantOrderId: `${order.orderNumber}-1`,
+          attempt: 1,
+          amount: onlineAmountPaise,
+        }).toObject<Payment>(),
+        {
+          state: State.PENDING,
+          phonepeOrderId: `provider-${order.orderNumber}-1`,
+          expireAt: new Date(at + 900_000),
+          createdAt: new Date(at),
+          updatedAt: new Date(at),
+        },
+      ),
+    ];
+
+    const outboxRows: EmailOutbox[] = [];
+    const sentMessages: SendMailOptions[] = [];
+
+    const mailer = {
+      sendMail: jest.fn((options: SendMailOptions) => {
+        sentMessages.push(options);
+        return Promise.resolve();
+      }),
+    };
+
+    const outboxRepo = {
+      ensureOrderConfirmation: jest.fn<
+        Promise<EmailOutbox>,
+        [Types.ObjectId, string, string, number, Date?]
+      >(
+        (
+          orderId,
+          orderNumber,
+          paymentMethod,
+          maxAttempts,
+          now = new Date(),
+        ) => {
+          const existing = outboxRows.find(
+            (row) =>
+              row.orderId.equals(orderId) &&
+              row.type === EmailOutboxType.ORDER_CONFIRMATION,
+          );
+          if (existing) return Promise.resolve({ ...existing });
+          const created: EmailOutbox = {
+            _id: new Types.ObjectId(),
+            orderId,
+            orderNumber,
+            type: EmailOutboxType.ORDER_CONFIRMATION,
+            paymentMethod,
+            status: EmailOutboxStatus.PENDING,
+            attempts: 0,
+            maxAttempts,
+            nextAttemptAt: now,
+            createdAt: now,
+            updatedAt: now,
+          };
+          outboxRows.push(created);
+          return Promise.resolve({ ...created });
+        },
+      ),
+      findByOrderIdAndType: jest.fn(
+        (orderId: Types.ObjectId, type: EmailOutboxType) =>
+          Promise.resolve(
+            outboxRows.find(
+              (row) => row.orderId.equals(orderId) && row.type === type,
+            ) ?? null,
+          ),
+      ),
+      claimProcessing: jest.fn(
+        (id: Types.ObjectId, owner: string, now: Date, leaseUntil: Date) => {
+          const row = outboxRows.find((item) => item._id.equals(id));
+          if (
+            !row ||
+            (row.status !== EmailOutboxStatus.PENDING &&
+              row.status !== EmailOutboxStatus.RETRY) ||
+            row.nextAttemptAt > now ||
+            (row.leaseUntil && row.leaseUntil > now)
+          ) {
+            return Promise.resolve(null);
+          }
+          row.status = EmailOutboxStatus.PROCESSING;
+          row.leaseOwner = owner;
+          row.leaseUntil = leaseUntil;
+          return Promise.resolve({ ...row });
+        },
+      ),
+      markCustomerSent: jest.fn(
+        (id: Types.ObjectId, owner: string, sentAt: Date) => {
+          const row = outboxRows.find(
+            (item) => item._id.equals(id) && item.leaseOwner === owner,
+          );
+          if (!row) return Promise.resolve({ modifiedCount: 0 });
+          row.customerSentAt = sentAt;
+          return Promise.resolve({ modifiedCount: 1 });
+        },
+      ),
+      markAdminSent: jest.fn(
+        (id: Types.ObjectId, owner: string, sentAt: Date) => {
+          const row = outboxRows.find(
+            (item) => item._id.equals(id) && item.leaseOwner === owner,
+          );
+          if (!row) return Promise.resolve({ modifiedCount: 0 });
+          row.adminSentAt = sentAt;
+          return Promise.resolve({ modifiedCount: 1 });
+        },
+      ),
+      markSent: jest.fn((id: Types.ObjectId, owner: string, sentAt: Date) => {
+        const row = outboxRows.find(
+          (item) => item._id.equals(id) && item.leaseOwner === owner,
+        );
+        if (!row) return Promise.resolve({ modifiedCount: 0 });
+        row.status = EmailOutboxStatus.SENT;
+        row.sentAt = sentAt;
+        delete row.leaseOwner;
+        delete row.leaseUntil;
+        return Promise.resolve({ modifiedCount: 1 });
+      }),
+      recordFailure: jest.fn(
+        (
+          id: Types.ObjectId,
+          owner: string,
+          attempts: number,
+          status: EmailOutboxStatus.RETRY | EmailOutboxStatus.DEAD_LETTER,
+          nextAttemptAt: Date,
+          lastErrorCode: string,
+        ) => {
+          const row = outboxRows.find(
+            (item) => item._id.equals(id) && item.leaseOwner === owner,
+          );
+          if (!row) return Promise.resolve({ modifiedCount: 0 });
+          row.attempts = attempts;
+          row.status = status;
+          row.nextAttemptAt = nextAttemptAt;
+          row.lastErrorCode = lastErrorCode;
+          delete row.leaseOwner;
+          delete row.leaseUntil;
+          return Promise.resolve({ modifiedCount: 1 });
+        },
+      ),
+    };
+
+    const orderModel = {
+      findOne: jest.fn((filter: Fields) => query(orderRows, filter)),
+      updateOne: jest.fn((filter: Fields, mutation: Fields) => ({
+        exec: () => Promise.resolve(update(orderRows, filter, mutation)),
+      })),
+    };
+    const paymentModel = {
+      findOne: jest.fn((filter: Fields) => query(paymentRows, filter)),
+      find: jest.fn((filter: Fields) => query(paymentRows, filter, false)),
+      updateOne: jest.fn((filter: Fields, mutation: Fields) => ({
+        exec: () => Promise.resolve(update(paymentRows, filter, mutation)),
+      })),
+    };
+
+    const orderEmailService = new OrderEmailService(
+      outboxRepo as unknown as EmailOutboxRepository,
+      mailer as unknown as SmtpMailerService,
+      config,
+      orderModel as never,
+    );
+    const orderRepository = new OrderRepository(orderModel as never);
+    const orders = new OrderService(
+      orderRepository,
+      access,
+      {} as never,
+      {} as never,
+      {} as never,
+      orderEmailService,
+    );
+    const payments = new PaymentRepository(paymentModel as never);
+    const client = {
+      createPayment: jest.fn(),
+      getOrderStatus: jest
+        .fn<Promise<PhonePeOrderStatusResponse>, [string, boolean?]>()
+        .mockImplementation((id) =>
+          Promise.resolve(canonical(id, 'COMPLETED', onlineAmountPaise)),
+        ),
+    };
+    const paymentService = new PaymentService(
+      config,
+      orders,
+      payments,
+      client as never,
+    );
+
+    return {
+      order,
+      paymentRows,
+      outboxRows,
+      sentMessages,
+      mailer,
+      client,
+      token,
+      orders,
+      paymentService,
+      onlineAmountPaise,
+    };
+  }
+
+  it.each([PaymentMethod.UPI, PaymentMethod.PARTIAL_COD] as const)(
+    'sends confirmation emails exactly once for %s when PhonePe completes, even under duplicate webhook and poll races',
+    async (method) => {
+      const f = emailIntegratedFixture(method);
+      const merchantOrderId = f.paymentRows[0]!.merchantOrderId;
+
+      await Promise.all([
+        f.paymentService.reconcile(merchantOrderId, 'webhook'),
+        f.paymentService.reconcile(merchantOrderId, 'webhook'),
+        f.paymentService.status(f.order.orderNumber, f.token),
+      ]);
+
+      expect(f.order.status).toBe(OrderStatus.CONFIRMED);
+      expect(f.order.payment.status).toBe(
+        method === PaymentMethod.PARTIAL_COD
+          ? PaymentStatus.PARTIALLY_PAID
+          : PaymentStatus.PAID,
+      );
+      expect(f.outboxRows).toHaveLength(1);
+      expect(f.outboxRows[0]?.status).toBe(EmailOutboxStatus.SENT);
+      expect(f.sentMessages).toHaveLength(2);
+      expect(f.sentMessages.map((msg) => msg.to)).toEqual([
+        'meera@example.com',
+        'admin@example.test',
+      ]);
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: 'email.outbox.sent',
+          orderNumber: f.order.orderNumber,
+        }),
+      );
+    },
+  );
+
+  it.each(['PENDING', 'FAILED'] as const)(
+    'never enqueues or sends confirmation emails when PhonePe returns %s',
+    async (providerState) => {
+      const f = emailIntegratedFixture(PaymentMethod.UPI);
+      const merchantOrderId = f.paymentRows[0]!.merchantOrderId;
+      f.client.getOrderStatus.mockResolvedValue(
+        canonical(merchantOrderId, providerState, f.onlineAmountPaise),
+      );
+
+      await f.paymentService.reconcile(merchantOrderId, 'webhook');
+      await f.paymentService.status(f.order.orderNumber, f.token);
+
+      expect(f.outboxRows).toHaveLength(0);
+      expect(f.sentMessages).toHaveLength(0);
+      expect(warn).toHaveBeenCalledTimes(0);
+    },
+  );
+
+  it('never sends confirmation emails when PhonePe payment attempt expires', async () => {
+    const f = emailIntegratedFixture(PaymentMethod.PARTIAL_COD);
+    const payment = f.paymentRows[0]!;
+    payment.expireAt = new Date(at - 1_000);
+    f.client.getOrderStatus.mockResolvedValue({
+      ...canonical(payment.merchantOrderId, 'PENDING', f.onlineAmountPaise),
+      expireAt: at - 1_000,
+    });
+
+    await f.paymentService.reconcile(payment.merchantOrderId, 'sweep');
+
+    expect(payment.state).toBe(State.EXPIRED);
+    expect(f.order.status).toBe(OrderStatus.PENDING);
+    expect(f.order.payment.status).toBe(PaymentStatus.FAILED);
+    expect(f.outboxRows).toHaveLength(0);
+    expect(f.sentMessages).toHaveLength(0);
+  });
+
+  it('recovers missing confirmation outbox during payment recovery if Order confirmed before process crashed', async () => {
+    const f = emailIntegratedFixture(PaymentMethod.UPI);
+    const payment = f.paymentRows[0]!;
+    // Simulate state left by a crash immediately after Order update and before outbox creation
+    payment.state = State.COMPLETED;
+    payment.orderApplied = false;
+    payment.transactionId = `tx-${payment.merchantOrderId}`;
+    payment.completedAt = new Date(at);
+    f.order.status = OrderStatus.CONFIRMED;
+    f.order.payment.status = PaymentStatus.PAID;
+    f.order.payment.transactionId = payment.transactionId;
+    f.order.payment.paidAt = payment.completedAt;
+
+    await f.paymentService.status(f.order.orderNumber, f.token);
+
+    expect(payment.orderApplied).toBe(true);
+    expect(f.outboxRows).toHaveLength(1);
+    expect(f.outboxRows[0]?.status).toBe(EmailOutboxStatus.SENT);
+    expect(f.sentMessages).toHaveLength(2);
   });
 });

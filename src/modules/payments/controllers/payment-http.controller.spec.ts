@@ -444,14 +444,17 @@ describe('Payment HTTP surface and security', () => {
       success: true,
       data: { received: true },
     });
-    expect(fixture.events.create.mock.invocationCallOrder[0]).toBeLessThan(
-      fixture.payments.reconcile.mock.invocationCallOrder[0],
-    );
+    const eventOrder = fixture.events.create.mock.invocationCallOrder[0];
+    const reconcileOrder =
+      fixture.payments.reconcile.mock.invocationCallOrder[0];
+    expect(eventOrder).toBeDefined();
+    expect(reconcileOrder).toBeDefined();
+    expect(eventOrder!).toBeLessThan(reconcileOrder!);
     expect(fixture.payments.reconcile).toHaveBeenCalledWith(
       TEST_MERCHANT_ID,
       'webhook',
     );
-    expect([...fixture.rows.values()][0].processed).toBe(true);
+    expect([...fixture.rows.values()][0]?.processed).toBe(true);
     expect(tokens.verify).not.toHaveBeenCalled();
   });
   it('accepts optional SHA prefix/case', async () => {
@@ -479,7 +482,7 @@ describe('Payment HTTP surface and security', () => {
       }),
     ).expect(200);
     expect(fixture.payments.reconcile).not.toHaveBeenCalled();
-    expect([...fixture.rows.values()][0].processed).toBe(true);
+    expect([...fixture.rows.values()][0]?.processed).toBe(true);
     expect(JSON.stringify(log.mock.calls)).not.toContain('unknown-order');
   });
   it('persists provider extensions and ignores unsupported event types', async () => {
@@ -491,7 +494,7 @@ describe('Payment HTTP surface and security', () => {
       }),
     ).expect(200);
     expect(fixture.payments.reconcile).not.toHaveBeenCalled();
-    expect([...fixture.rows.values()][0].processed).toBe(true);
+    expect([...fixture.rows.values()][0]?.processed).toBe(true);
   });
   it.each([
     { event: 'checkout.order.completed' },
@@ -520,7 +523,7 @@ describe('Payment HTTP surface and security', () => {
       /oauth-secret|guest-secret|credential-secret|test-password|test-user/,
     );
     await webhook().expect(200);
-    expect([...fixture.rows.values()][0].processed).toBe(true);
+    expect([...fixture.rows.values()][0]?.processed).toBe(true);
   });
   it('returns retryable 503 for storage failure without exposing diagnostics', async () => {
     fixture.events.create.mockRejectedValueOnce(
@@ -545,14 +548,14 @@ describe('Payment HTTP surface and security', () => {
         .set('x-phonepe-checksum-signature', signature)
         .send(body);
     await query(raw).expect(200);
-    expect(spy.mock.calls[0][1]).toEqual(Buffer.from(raw));
+    expect(spy.mock.calls[0]?.[1]).toEqual(Buffer.from(raw));
     await query(`${raw} `).expect(401);
     expect(fixture.rows.size).toBe(1);
   });
   it('does not permit unsigned callbacks', async () => {
     await request(app.getHttpServer())
       .post('/payments/phonepe/webhook')
-      .send(JSON.parse(TEST_RAW_EVENT) as unknown)
+      .send(JSON.parse(TEST_RAW_EVENT) as Record<string, unknown>)
       .expect(401);
     expect(fixture.rows.size).toBe(0);
   });
@@ -601,11 +604,12 @@ describe('Payment HTTP surface and security', () => {
         )
         .build(),
     );
-    const initiateOperation = doc.paths['/payments/phonepe/initiate'].post!;
-    expect(initiateOperation.responses).toHaveProperty('200');
-    expect(initiateOperation.responses).toHaveProperty('401');
-    expect(initiateOperation.responses).toHaveProperty('504');
-    expect(initiateOperation.parameters).toEqual(
+    const initiateOperation = doc.paths['/payments/phonepe/initiate']?.post;
+    expect(initiateOperation).toBeDefined();
+    expect(initiateOperation?.responses).toHaveProperty('200');
+    expect(initiateOperation?.responses).toHaveProperty('401');
+    expect(initiateOperation?.responses).toHaveProperty('504');
+    expect(initiateOperation?.parameters).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           name: 'X-Order-Access-Token',
@@ -614,9 +618,10 @@ describe('Payment HTTP surface and security', () => {
         }),
       ]),
     );
-    const schemas = doc.components!.schemas!;
+    const schemas = doc.components?.schemas;
+    expect(schemas).toBeDefined();
     expect(
-      doc.paths['/payments/phonepe/status/{orderNumber}'].get!.parameters,
+      doc.paths['/payments/phonepe/status/{orderNumber}']?.get?.parameters,
     ).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -626,20 +631,22 @@ describe('Payment HTTP surface and security', () => {
         }),
       ]),
     );
-    expect(schemas.PaymentStatusResponseDto).toHaveProperty('properties.state');
-    expect(schemas.PaymentStatusResponseDto).toHaveProperty(
+    expect(schemas?.PaymentStatusResponseDto).toHaveProperty(
+      'properties.state',
+    );
+    expect(schemas?.PaymentStatusResponseDto).toHaveProperty(
       'properties.paymentStatus.enum',
       ['pending', 'partially_paid', 'paid', 'failed', 'refunded'],
     );
-    expect(schemas.PaymentStatusResponseDto).not.toHaveProperty(
+    expect(schemas?.PaymentStatusResponseDto).not.toHaveProperty(
       'properties.data',
     );
-    expect(schemas.InitiatePaymentResponseDto).toHaveProperty(
+    expect(schemas?.InitiatePaymentResponseDto).toHaveProperty(
       'required',
       expect.arrayContaining(['tokenUrl', 'expireAt']),
     );
     expect(
-      JSON.stringify(doc.paths['/payments/phonepe/webhook'].post!.requestBody),
+      JSON.stringify(doc.paths['/payments/phonepe/webhook']?.post?.requestBody),
     ).toContain('additionalProperties');
     expect(doc.tags).toContainEqual(
       expect.objectContaining({

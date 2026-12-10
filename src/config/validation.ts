@@ -41,6 +41,16 @@ interface EnvironmentVariables {
   PHONEPE_PAYMENT_EXPIRY_SECONDS: number;
   PHONEPE_HTTP_TIMEOUT_MS: number;
   PHONEPE_MAX_ATTEMPTS: number;
+  SMTP_HOST?: string;
+  SMTP_PORT?: number;
+  SMTP_SECURE?: boolean;
+  SMTP_USER?: string;
+  SMTP_PASS?: string;
+  SMTP_FROM?: string;
+  ORDER_ADMIN_EMAIL?: string;
+  SITE_URL?: string;
+  EMAIL_RETRY_MAX_ATTEMPTS: number;
+  EMAIL_OUTBOX_LEASE_MS: number;
 }
 
 const credential = Joi.string().pattern(/\S/).messages({
@@ -142,6 +152,22 @@ const environmentSchema = Joi.object<EnvironmentVariables>({
     .min(1)
     .max(1000)
     .default(PAYMENT_MAX_ATTEMPTS),
+  SMTP_HOST: credential.optional(),
+  SMTP_PORT: Joi.number().integer().min(1).max(65_535).optional(),
+  SMTP_SECURE: Joi.boolean().optional(),
+  SMTP_USER: credential.optional(),
+  SMTP_PASS: Joi.string().min(1).optional(),
+  SMTP_FROM: Joi.string().email().optional(),
+  ORDER_ADMIN_EMAIL: Joi.string().email().optional(),
+  SITE_URL: Joi.string()
+    .uri({ scheme: ['https', 'http'] })
+    .optional(),
+  EMAIL_RETRY_MAX_ATTEMPTS: Joi.number().integer().min(1).max(20).default(5),
+  EMAIL_OUTBOX_LEASE_MS: Joi.number()
+    .integer()
+    .min(10_000)
+    .max(900_000)
+    .default(120_000),
 }).unknown(true);
 
 export function validateEnvironment(

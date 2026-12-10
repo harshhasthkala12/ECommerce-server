@@ -8,10 +8,12 @@ import { OrderAccessService } from './services/order-access.service';
 import { OrderService } from './services/order.service';
 import { OrderDiscountService } from './services/order-discount.service';
 import { CustomersModule } from '../customers/customers.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { OrderClaimService } from './services/order-claim.service';
 @Module({
   imports: [
     CustomersModule,
+    NotificationsModule,
     MongooseModule.forFeature([
       { name: Order.name, schema: OrderSchema },
       { name: Product.name, schema: ProductSchema },

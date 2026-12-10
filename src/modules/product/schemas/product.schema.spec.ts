@@ -91,7 +91,9 @@ describe('ProductSchema', () => {
 
   it('only accepts integer pricing', () => {
     const pricingPath = ProductSchema.path('pricing');
-    const validators = pricingPath.validators.map(({ validator }) => validator);
+    const validators = pricingPath.validators.flatMap(({ validator }) =>
+      typeof validator === 'function' ? [validator] : [],
+    );
 
     expect(validators.some((validator) => validator(149900))).toBe(true);
     expect(validators.some((validator) => !validator(1499.5))).toBe(true);

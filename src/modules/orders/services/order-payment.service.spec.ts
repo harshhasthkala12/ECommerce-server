@@ -27,9 +27,32 @@ function setup() {
     transactionId: 'real-transaction-id',
     paidAt: new Date('2026-09-18T15:00:00Z'),
   };
-  const order = {
+  const now = new Date('2026-09-18T14:00:00Z');
+  const order: Order = {
     _id: effect.orderId,
     orderNumber: effect.orderNumber,
+    accessTokenHash: 'test-access-hash',
+    idempotencyKeyHash: 'test-idempotency-hash',
+    requestFingerprint: 'test-fingerprint',
+    customer: { customerName: 'Test Customer', guestPhone: '+919876543210' },
+    shipping: {
+      fullName: 'Test Customer',
+      phone: '+919876543210',
+      addressLine1: '1 Street',
+      city: 'Delhi',
+      state: 'DL',
+      postalCode: '110001',
+      country: 'IN',
+    },
+    billing: {
+      fullName: 'Test Customer',
+      phone: '+919876543210',
+      addressLine1: '1 Street',
+      city: 'Delhi',
+      state: 'DL',
+      postalCode: '110001',
+      country: 'IN',
+    },
     status: OrderStatus.PENDING,
     payment: {
       method: PaymentMethod.UPI,
@@ -38,9 +61,19 @@ function setup() {
       codAmount: 0,
       merchantOrderId: effect.merchantOrderId,
     },
-    pricing: { currency: 'INR', grandTotal: 639 },
+    pricing: {
+      currency: 'INR',
+      subtotal: 599,
+      discount: 0,
+      shippingFee: 40,
+      grandTotal: 639,
+    },
+    timeline: [{ status: OrderStatus.PENDING, timestamp: now }],
+    metadata: {},
     items: [],
-  } as Order;
+    createdAt: now,
+    updatedAt: now,
+  };
   const repository = {
     findForPayment: jest
       .fn<Promise<Order | null>, [Types.ObjectId]>()

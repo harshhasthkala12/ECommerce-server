@@ -7,6 +7,8 @@ import { PhonePeSignatureService } from '../phonepe-signature.service';
 import { PaymentRepository } from '../repositories/payment.repository';
 import { WebhookEventRepository } from '../repositories/webhook-event.repository';
 import { ConfigService } from '@nestjs/config';
+import type { EmailSweepResult } from '../../notifications/interfaces/mail.interface';
+import { OrderEmailService } from '../../notifications/services/order-email.service';
 import { PaymentOperationsService } from './payment-operations.service';
 import { ApplicationException } from '../../../common/exceptions/application.exception';
 import { PaymentAttemptState } from '../enums/payment-attempt-state.enum';
@@ -234,5 +236,44 @@ describe('Internal payment maintenance entry point', () => {
     } finally {
       await context.close();
     }
+  });
+
+  it('sweeps due confirmation email retries alongside attempts and webhooks without failing on email error', async () => {
+    const emailSweep: EmailSweepResult = {
+      examined: 3,
+      sent: 2,
+      failed: 1,
+      skipped: 0,
+    };
+    const payments = {
+      reconcilePendingAttempts: jest.fn().mockResolvedValue(attempts),
+    };
+    const webhooks = {
+      recoverUnprocessedEvents: jest.fn().mockResolvedValue(receipts),
+    };
+    const modules = { get: jest.fn().mockReturnValue(webhooks) };
+    const orderEmails = {
+      processDue: jest.fn().mockResolvedValue(emailSweep),
+    };
+    const service = new PaymentOperationsService(
+      payments as never,
+      modules as never,
+      orderEmails as unknown as OrderEmailService,
+    );
+
+    await expect(service.runBatch({ limit: 15 })).resolves.toMatchObject({
+      attempts,
+      webhooks: receipts,
+      emails: emailSweep,
+      failedStages: [],
+    });
+    expect(orderEmails.processDue).toHaveBeenCalledWith(15);
+
+    orderEmails.processDue.mockRejectedValueOnce(new Error('smtp offline'));
+    await expect(service.runBatch()).resolves.toMatchObject({
+      attempts,
+      webhooks: receipts,
+      failedStages: ['emails'],
+    });
   });
 });

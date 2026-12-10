@@ -13,12 +13,18 @@ import type {
 
 @Catch()
 export class ProductExceptionFilter implements ExceptionFilter {
+  private static readonly STATUS_CODES = new Map<number, ProductErrorCode>([
+    [HttpStatus.UNAUTHORIZED, 'UNAUTHORIZED'],
+    [HttpStatus.NOT_FOUND, 'PRODUCT_NOT_FOUND'],
+    [HttpStatus.CONFLICT, 'PRODUCT_CONFLICT'],
+  ]);
+
   catch(exception: unknown, host: ArgumentsHost): void {
     const response = host.switchToHttp().getResponse<Response>();
     const status =
       exception instanceof HttpException
         ? exception.getStatus()
-        : HttpStatus.INTERNAL_SERVER_ERROR;
+        : Number(HttpStatus.INTERNAL_SERVER_ERROR);
     const body: ProductErrorResponse = {
       success: false,
       timestamp: new Date().toISOString(),
@@ -31,9 +37,8 @@ export class ProductExceptionFilter implements ExceptionFilter {
   }
 
   private codeFor(status: number): ProductErrorCode {
-    if (status === HttpStatus.UNAUTHORIZED) return 'UNAUTHORIZED';
-    if (status === HttpStatus.NOT_FOUND) return 'PRODUCT_NOT_FOUND';
-    if (status === HttpStatus.CONFLICT) return 'PRODUCT_CONFLICT';
+    const mapped = ProductExceptionFilter.STATUS_CODES.get(status);
+    if (mapped) return mapped;
     if (status >= 400 && status < 500) return 'VALIDATION_ERROR';
     return 'INTERNAL_SERVER_ERROR';
   }
@@ -50,7 +55,7 @@ export class ProductExceptionFilter implements ExceptionFilter {
       const message = response.message;
       return Array.isArray(message) ? message.join(', ') : String(message);
     }
-    return status === HttpStatus.INTERNAL_SERVER_ERROR
+    return status === Number(HttpStatus.INTERNAL_SERVER_ERROR)
       ? 'Internal server error'
       : exception.message;
   }

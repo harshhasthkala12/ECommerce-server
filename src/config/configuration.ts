@@ -1,4 +1,5 @@
 import { PhonePeConfig } from '../modules/payments/interfaces/phonepe.interface';
+import { MailConfig } from '../modules/notifications/interfaces/mail.interface';
 import { PAYMENT_MAX_ATTEMPTS } from '../modules/payments/constants/payment.constants';
 import {
   PhonePeEnvironment,
@@ -33,6 +34,7 @@ export interface ApplicationConfig {
     privateKey: string;
     storageBucket: string;
   };
+  mail: MailConfig;
 }
 
 export default (): ApplicationConfig => ({
@@ -42,7 +44,7 @@ export default (): ApplicationConfig => ({
     'https://harshhasthkala--harsh-hasthkala-c2d79.asia-southeast1.hosted.app',
     'http://localhost:3000',
     'http://127.0.0.1:3000',
-    'https://harshhasthkala.com'
+    'https://harshhasthkala.com',
   ],
   orderAccessSecret: process.env.ORDER_ACCESS_SECRET ?? '',
   phonepe: {
@@ -89,5 +91,29 @@ export default (): ApplicationConfig => ({
     clientEmail: process.env.FIREBASE_CLIENT_EMAIL ?? '',
     privateKey: (process.env.FIREBASE_PRIVATE_KEY ?? '').replace(/\\n/g, '\n'),
     storageBucket: process.env.FIREBASE_STORAGE_BUCKET ?? '',
+  },
+  mail: {
+    smtp: {
+      host: process.env.SMTP_HOST?.trim() || undefined,
+      port: process.env.SMTP_PORT ? Number(process.env.SMTP_PORT) : undefined,
+      secure:
+        process.env.SMTP_SECURE !== undefined
+          ? process.env.SMTP_SECURE === 'true'
+          : Number(process.env.SMTP_PORT) === 465,
+      user: process.env.SMTP_USER?.trim() || undefined,
+      pass: process.env.SMTP_PASS || undefined,
+    },
+    fromName: 'Harsh Hasthkala',
+    fromAddress:
+      process.env.SMTP_FROM?.trim() ||
+      process.env.SMTP_USER?.trim() ||
+      undefined,
+    adminAccount: process.env.ORDER_ADMIN_EMAIL?.trim() || undefined,
+    siteUrl:
+      process.env.SITE_URL?.trim() ||
+      process.env.FRONTEND_URL?.trim() ||
+      'http://localhost:3000',
+    maxAttempts: Number(process.env.EMAIL_RETRY_MAX_ATTEMPTS ?? 5),
+    leaseMs: Number(process.env.EMAIL_OUTBOX_LEASE_MS ?? 120_000),
   },
 });

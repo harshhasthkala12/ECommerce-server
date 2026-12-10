@@ -70,7 +70,7 @@ describe('OrderMapper historical compatibility', () => {
       orderNumber: 'ORD-original',
       status: 'pending',
       pricing: { grandTotal: 119800 },
-    } as Order;
+    } as unknown as Order;
     const result = OrderMapper.toResponse(order);
     expect(result.items).toMatchObject([
       {
