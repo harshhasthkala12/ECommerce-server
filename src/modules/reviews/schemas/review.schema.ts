@@ -17,12 +17,8 @@ export class Review {
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Product', required: true })
   product_id!: Types.ObjectId;
 
-  @Prop({
-    type: MongooseSchema.Types.ObjectId,
-    ref: 'Customer',
-    required: true,
-  })
-  customer_id!: Types.ObjectId;
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Customer' })
+  customer_id?: Types.ObjectId;
 
   @Prop({ required: true, trim: true, minlength: 1, maxlength: 200 })
   customer_name!: string;

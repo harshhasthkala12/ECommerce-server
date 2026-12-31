@@ -37,6 +37,10 @@ describe('ProductSchema', () => {
     expect(ProductSchema.path('review_id').instance).toBe('Array');
     expect(ProductSchema.path('ratings')).toBeUndefined();
     expect(ProductSchema.path('reviewCount')).toBeUndefined();
+    expect(ProductSchema.indexes()).toContainEqual([
+      { status: 1, rating: -1 },
+      expect.objectContaining({ name: 'product_status_rating_listing_v2' }),
+    ]);
   });
 
   it('models images using position as their only ordering metadata', () => {

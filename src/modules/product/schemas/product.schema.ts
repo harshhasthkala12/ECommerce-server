@@ -264,6 +264,10 @@ ProductSchema.index(
   { name: 'product_category_rating_listing_v2' },
 );
 ProductSchema.index(
+  { status: 1, rating: -1 },
+  { name: 'product_status_rating_listing_v2' },
+);
+ProductSchema.index(
   { status: 1, pricing: 1 },
   { name: 'product_status_price' },
 );

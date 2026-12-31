@@ -280,6 +280,18 @@ describe('ReviewsService', () => {
 });
 
 describe('ReviewRepository', () => {
+  it('enforces one registered review per product while allowing guest reviews', () => {
+    const index = ReviewSchema.indexes().find(
+      ([, options]) => options.name === 'review_product_customer_unique',
+    );
+    expect(index).toBeDefined();
+    expect(index?.[0]).toEqual({ product_id: 1, customer_id: 1 });
+    expect(index?.[1]).toMatchObject({
+      unique: true,
+      partialFilterExpression: { customer_id: { $exists: true } },
+    });
+    expect(ReviewSchema.path('customer_id').options.required).toBeUndefined();
+  });
   it('uses the shared reviews collection and returns zero when none are approved', async () => {
     expect(ReviewSchema.get('collection')).toBe('reviews');
     const aggregate = {
