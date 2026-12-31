@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { ReviewsService } from './reviews.service';
 import { ReviewRepository } from './review.repository';
 import { CreateReviewDto } from './dto/review.dto';
+import { ReviewSchema } from './schemas/review.schema';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 
@@ -58,7 +59,7 @@ describe('ReviewsService', () => {
     findById: jest.fn(),
     deleteOne: jest.fn(),
   };
-  const repository = { model, approvedSummary: jest.fn() };
+  const repository = { model, approvedRating: jest.fn() };
   const storage = { uploadFile: jest.fn(), deleteFile: jest.fn() };
   const service = new ReviewsService(
     connection as never,
@@ -72,6 +73,7 @@ describe('ReviewsService', () => {
     jest.clearAllMocks();
     products.updateOne.mockReturnValue(queryResult({ matchedCount: 1 }));
     customers.updateOne.mockReturnValue(queryResult({ matchedCount: 1 }));
+    repository.approvedRating.mockResolvedValue(0);
   });
 
   it('validates rating, comment and product ID', () => {
@@ -147,7 +149,12 @@ describe('ReviewsService', () => {
       { $addToSet: { reviews: review._id } },
       { session },
     );
-    expect(repository.approvedSummary).not.toHaveBeenCalled();
+    expect(repository.approvedRating).toHaveBeenCalledWith(productId, session);
+    expect(products.updateOne).toHaveBeenCalledWith(
+      { _id: productId },
+      { $set: { rating: 0 } },
+      { session },
+    );
   });
 
   it('rejects edits by another customer', async () => {
@@ -163,7 +170,7 @@ describe('ReviewsService', () => {
   });
 
   it.each(['approved', 'rejected'] as const)(
-    'recalculates ratings when moderation sets %s',
+    'recalculates rating when moderation sets %s',
     async (status) => {
       const review = {
         _id: new Types.ObjectId(),
@@ -176,41 +183,21 @@ describe('ReviewsService', () => {
         save: jest.fn().mockResolvedValue(undefined),
       };
       model.findById.mockReturnValue(queryResult(review));
-      repository.approvedSummary.mockResolvedValue({
-        average: status === 'approved' ? 5 : 0,
-        distribution: {
-          '1': 0,
-          '2': 0,
-          '3': 0,
-          '4': 0,
-          '5': status === 'approved' ? 1 : 0,
-        },
-        count: status === 'approved' ? 1 : 0,
-      });
+      repository.approvedRating.mockResolvedValue(
+        status === 'approved' ? 5 : 0,
+      );
       const result = await service.moderate(review._id.toString(), status);
       expect(result.status).toBe(status);
       expect(review.save).toHaveBeenCalledWith({ session });
       expect(products.updateOne).toHaveBeenCalledWith(
         { _id: productId },
-        {
-          $set: {
-            'ratings.average': status === 'approved' ? 5 : 0,
-            'ratings.distribution': {
-              '1': 0,
-              '2': 0,
-              '3': 0,
-              '4': 0,
-              '5': status === 'approved' ? 1 : 0,
-            },
-            reviewCount: status === 'approved' ? 1 : 0,
-          },
-        },
+        { $set: { rating: status === 'approved' ? 5 : 0 } },
         { session },
       );
     },
   );
 
-  it('returns an edited approved review to pending and recalculates ratings', async () => {
+  it('returns an edited approved review to pending and recalculates rating', async () => {
     const review = {
       _id: new Types.ObjectId(),
       product_id: productId,
@@ -225,11 +212,7 @@ describe('ReviewsService', () => {
     customers.findById.mockReturnValue(
       queryResult({ _id: customerId, firebaseUid: user.firebaseUid }),
     );
-    repository.approvedSummary.mockResolvedValue({
-      average: 0,
-      distribution: {},
-      count: 0,
-    });
+    repository.approvedRating.mockResolvedValue(0);
     const result = await service.update(
       review._id.toString(),
       { rating: 3 },
@@ -237,7 +220,7 @@ describe('ReviewsService', () => {
     );
     expect(result.status).toBe('pending');
     expect(review.rating).toBe(3);
-    expect(repository.approvedSummary).toHaveBeenCalledWith(productId, session);
+    expect(repository.approvedRating).toHaveBeenCalledWith(productId, session);
   });
 
   it('deletes an owned review and pulls both references', async () => {
@@ -256,11 +239,7 @@ describe('ReviewsService', () => {
     customers.findById.mockReturnValue(
       queryResult({ _id: customerId, firebaseUid: user.firebaseUid }),
     );
-    repository.approvedSummary.mockResolvedValue({
-      average: 0,
-      distribution: {},
-      count: 0,
-    });
+    repository.approvedRating.mockResolvedValue(0);
     await service.remove(review._id.toString(), user);
     expect(products.updateOne).toHaveBeenCalledWith(
       { _id: productId },
@@ -272,7 +251,7 @@ describe('ReviewsService', () => {
       { $pull: { reviews: review._id } },
       { session },
     );
-    expect(repository.approvedSummary).toHaveBeenCalledWith(productId, session);
+    expect(repository.approvedRating).toHaveBeenCalledWith(productId, session);
   });
 
   it('rejects invalid image bytes and formats', () => {
@@ -301,26 +280,31 @@ describe('ReviewsService', () => {
 });
 
 describe('ReviewRepository', () => {
-  it('calculates distribution, count and average from approved groups', async () => {
+  it('uses the shared reviews collection and returns zero when none are approved', async () => {
+    expect(ReviewSchema.get('collection')).toBe('reviews');
     const aggregate = {
       session: jest.fn(),
-      exec: jest.fn().mockResolvedValue([
-        { _id: 5, count: 2 },
-        { _id: 3, count: 1 },
-      ]),
+      exec: jest.fn().mockResolvedValue([]),
+    };
+    aggregate.session.mockReturnValue(aggregate);
+    const repository = new ReviewRepository({
+      aggregate: jest.fn().mockReturnValue(aggregate),
+    } as never);
+    expect(await repository.approvedRating(productId, {} as never)).toBe(0);
+  });
+  it('calculates the rounded average from approved reviews', async () => {
+    const aggregate = {
+      session: jest.fn(),
+      exec: jest.fn().mockResolvedValue([{ average: 13 / 3 }]),
     };
     aggregate.session.mockReturnValue(aggregate);
     const model = { aggregate: jest.fn().mockReturnValue(aggregate) };
     const repository = new ReviewRepository(model as never);
-    const result = await repository.approvedSummary(productId, {} as never);
-    expect(result).toEqual({
-      average: 4.3,
-      distribution: { '1': 0, '2': 0, '3': 1, '4': 0, '5': 2 },
-      count: 3,
-    });
+    const result = await repository.approvedRating(productId, {} as never);
+    expect(result).toBe(4.3);
     expect(model.aggregate).toHaveBeenCalledWith([
       { $match: { product_id: productId, status: 'approved' } },
-      { $group: { _id: '$rating', count: { $sum: 1 } } },
+      { $group: { _id: null, average: { $avg: '$rating' } } },
     ]);
   });
 });

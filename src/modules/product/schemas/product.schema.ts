@@ -6,7 +6,6 @@ import type {
   ProductAttribute,
   ProductCatalogItem,
   ProductImage,
-  ProductRating,
   ProductSeo,
   ProductCustomization,
   ProductVariant,
@@ -102,15 +101,6 @@ export class ProductSeoSchema implements ProductSeo {
   canonicalUrl?: string;
 }
 
-@Schema({ _id: false })
-export class ProductRatingSchema implements ProductRating {
-  @Prop({ default: 0, min: 0, max: 5 })
-  average!: number;
-
-  @Prop({ type: Map, of: Number, default: {} })
-  distribution!: Record<string, number>;
-}
-
 const ProductImageDefinition = SchemaFactory.createForClass(ProductImageSchema);
 const ProductAttributeDefinition = SchemaFactory.createForClass(
   ProductAttributeSchema,
@@ -121,9 +111,6 @@ const ProductCustomizationDefinition = SchemaFactory.createForClass(
 const ProductVariantDefinition =
   SchemaFactory.createForClass(ProductVariantSchema);
 const ProductSeoDefinition = SchemaFactory.createForClass(ProductSeoSchema);
-const ProductRatingDefinition =
-  SchemaFactory.createForClass(ProductRatingSchema);
-
 const PRODUCT_ID_CHARACTERS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -240,11 +227,8 @@ export class Product implements ProductCatalogItem {
   @Prop({ type: [MongooseSchema.Types.ObjectId], ref: 'Review', default: [] })
   review_id!: Types.ObjectId[];
 
-  @Prop({ type: ProductRatingDefinition, default: () => ({}) })
-  ratings!: ProductRatingSchema;
-
-  @Prop({ default: 0, min: 0 })
-  reviewCount!: number;
+  @Prop({ type: Number, default: 0, min: 0, max: 5 })
+  rating!: number;
 
   @Prop({ default: true })
   isAvailable!: boolean;
@@ -276,8 +260,8 @@ ProductSchema.index(
   { name: 'product_category_price_listing' },
 );
 ProductSchema.index(
-  { category: 1, status: 1, 'ratings.average': -1, reviewCount: -1 },
-  { name: 'product_category_rating_listing' },
+  { category: 1, status: 1, rating: -1 },
+  { name: 'product_category_rating_listing_v2' },
 );
 ProductSchema.index(
   { status: 1, pricing: 1 },

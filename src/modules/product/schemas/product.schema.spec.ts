@@ -21,8 +21,8 @@ describe('ProductSchema', () => {
         'seo',
         'status',
         'tags',
-        'ratings',
-        'reviewCount',
+        'review_id',
+        'rating',
         'isAvailable',
         'isFeatured',
         'createdAt',
@@ -33,6 +33,10 @@ describe('ProductSchema', () => {
       expect.arrayContaining(['discount', 'featuredRank', 'salesCount']),
     );
     expect(ProductSchema.path('pricing').instance).toBe('Number');
+    expect(ProductSchema.path('rating').options.default).toBe(0);
+    expect(ProductSchema.path('review_id').instance).toBe('Array');
+    expect(ProductSchema.path('ratings')).toBeUndefined();
+    expect(ProductSchema.path('reviewCount')).toBeUndefined();
   });
 
   it('models images using position as their only ordering metadata', () => {
@@ -117,11 +121,10 @@ describe('ProductSchema', () => {
       status: 1,
       pricing: 1,
     });
-    expect(indexes.get('product_category_rating_listing')).toEqual({
+    expect(indexes.get('product_category_rating_listing_v2')).toEqual({
       category: 1,
       status: 1,
-      'ratings.average': -1,
-      reviewCount: -1,
+      rating: -1,
     });
     expect(indexes.get('product_featured_status')).toEqual({
       isFeatured: 1,

@@ -299,7 +299,7 @@ export class CategoryProductQueryDto extends OmitType(ProductQueryDto, [
 | `search?: string` | `@IsOptional()`, `@IsString()`, `@MaxLength(100)` | Product full-text search; not category search |
 | `minPrice?: number` | `@IsOptional()`, `@Type(() => Number)`, `@IsNumber()`, `@Min(0)` | Inclusive product `pricing` lower bound; decimal query values are not prohibited |
 | `maxPrice?: number` | `@IsOptional()`, `@Type(() => Number)`, `@IsNumber()`, `@Min(0)`, `@IsValidPriceRange(...)` | Inclusive upper bound; must be at least supplied `minPrice` |
-| `rating?: number` | `@IsOptional()`, `@Type(() => Number)`, `@IsNumber()`, `@Min(0)`, `@Max(5)` | Minimum `ratings.average`, not equality |
+| `rating?: number` | `@IsOptional()`, `@Type(() => Number)`, `@IsNumber()`, `@Min(0)`, `@Max(5)` | Minimum product `rating`, not equality |
 | `available?: boolean` | `@IsOptional()`, `@Transform(...)`, `@IsBoolean()` | Requests availability filter; transformer explicitly maps string `true`/`false`; see coercion caveat in sections 14 and 23 |
 | `sort` | `@IsOptional()`, `@IsEnum(ProductSort)` | Default `newest`; accepted: `newest`, `price_asc`, `price_desc`, `rating` |
 
@@ -369,13 +369,12 @@ The products route instead advertises imported `ProductErrorResponseDto`: `succe
 
 | DTO | Properties | Validation / meaning |
 | --- | --- | --- |
-| `ProductResponseDto` | `_id`, `productId`, `name`, `slug`, optional `shortDescription`/`longDescription`, `category`, `images`, `variants`, `attributes`, `customization`, `pricing`, `seo`, `tags`, `ratings`, `reviewCount`, `isAvailable`, `isFeatured`, `createdAt`, `updatedAt` | None at output time; IDs are strings; `pricing` is numeric paise; internal `status`/stock references are projected out |
+| `ProductResponseDto` | `_id`, `productId`, `name`, `slug`, optional `shortDescription`/`longDescription`, `category`, `images`, `variants`, `attributes`, `customization`, `pricing`, `seo`, `tags`, `rating`, `review_id`, `isAvailable`, `isFeatured`, `createdAt`, `updatedAt` | None at output time; IDs are strings; `pricing` is numeric rupees; internal `status`/stock references are projected out |
 | `ProductImageResponseDto` | `url`, optional `altText`, `position` | None; image ordering uses position |
 | `ProductVariantResponseDto` | `sku`, `name`, string-valued `attributes` object, optional `price`, optional `imageUrl`, `isActive` | None; repository does not filter the variant array by `isActive` |
 | `ProductAttributeResponseDto` | `name`, `values: string[]` | None; catalog attribute options |
 | `ProductCustomizationResponseDto` | `text`, `images`, `spotifyLink`: boolean | None; documented defaults false |
 | `ProductSeoResponseDto` | Optional `title`/`description`/`canonicalUrl`, `keywords: string[]` | None; product SEO canonical URL is not category SEO |
-| `ProductRatingResponseDto` | `average`, numeric-valued `distribution` object | None; Swagger average minimum 0, maximum 5 |
 
 ## 7. Request Lifecycle
 
@@ -688,8 +687,8 @@ Request: `GET /categories/gifts/products?page=1&limit=20&minPrice=10000&maxPrice
       "pricing": 24900,
       "seo": { "keywords": ["gift box"] },
       "tags": ["handmade"],
-      "ratings": { "average": 4.5, "distribution": { "5": 2, "4": 2 } },
-      "reviewCount": 4,
+      "rating": 0,
+      "review_id": [],
       "isAvailable": true,
       "isFeatured": false,
       "createdAt": "2026-09-01T10:00:00.000Z",
@@ -828,7 +827,7 @@ Product repository constructs `{ status: PRODUCT_STATUS.ACTIVE }`, then optional
 const filter = {
   status: PRODUCT_STATUS.ACTIVE,
   category: { $in: categoryIds.map((id) => new Types.ObjectId(id)) },
-  // Optional: $text, pricing bounds, ratings.average, isAvailable.
+  // Optional: $text, pricing bounds, rating, isAvailable.
 };
 const skip = (options.page - 1) * options.limit;
 const [items, total] = await Promise.all([
@@ -1448,7 +1447,7 @@ No HTTP workflow exists. Internal inherited delete is hard deletion with no casc
 - `category_tree_listing` does not include list's `name` sort. `category_children_listing` does not include name either and current children reads do not use its parent predicate. Do not infer full sort coverage from schema test names.
 - Declared category text/count indexes are not consumed by current Category query methods. They are not evidence of implemented search/count dashboards.
 - Product page and count queries execute concurrently. Offset pagination uses `(page - 1) * limit`; limit is capped at 100, but page has no maximum and large skips can cost more.
-- Product indexes include `{ category, status, createdAt }`, `{ category, status, pricing }`, and `{ category, status, ratings.average, reviewCount }`, plus catalog text index. Exact query-plan effectiveness depends on scope/filter combinations and physically deployed indexes; inspect explain plans only when investigating observed issues.
+- Product indexes include `{ category, status, createdAt }`, `{ category, status, pricing }`, and `{ category, status, rating }`, plus catalog text index. Exact query-plan effectiveness depends on scope/filter combinations and physically deployed indexes; inspect explain plans only when investigating observed issues.
 - Product images are sorted in application memory on the returned page. Variants and nested public data are otherwise returned by projection, not individually paginated.
 - HTTP caching advertises category 300/900-second browser/shared lifetimes and products 60/300. It neither avoids origin database queries without an actual cache nor supplies cache invalidation, ETags configured by Category, or Redis storage.
 

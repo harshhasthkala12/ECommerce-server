@@ -38,11 +38,6 @@ export interface ProductSeo {
   canonicalUrl?: string;
 }
 
-export interface ProductRating {
-  average: number;
-  distribution: Record<string, number>;
-}
-
 export interface ProductCatalogItem {
   productId: string;
   name: string;
@@ -60,8 +55,7 @@ export interface ProductCatalogItem {
   status: ProductStatus;
   tags: string[];
   review_id: Types.ObjectId[];
-  ratings: ProductRating;
-  reviewCount: number;
+  rating: number;
   isAvailable: boolean;
   isFeatured: boolean;
   createdAt: Date;

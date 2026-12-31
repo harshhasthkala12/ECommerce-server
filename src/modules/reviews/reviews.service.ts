@@ -95,7 +95,7 @@ export class ReviewsService {
             { session },
           )
           .exec();
-        // A pending review must never replace ratings already stored on an existing product.
+        await this.syncProduct(productId, session);
         return this.response(review);
       });
     } catch (error) {
@@ -169,7 +169,6 @@ export class ReviewsService {
           .exec();
         if (!review) throw new NotFoundException('Review not found');
         await this.owner(review, user, session);
-        const wasApproved = review.status === 'approved';
         if (dto.rating !== undefined) review.rating = dto.rating;
         if (dto.comment !== undefined) review.comment = dto.comment.trim();
         if (files.length) {
@@ -179,7 +178,7 @@ export class ReviewsService {
         }
         review.status = 'pending';
         await review.save({ session });
-        if (wasApproved) await this.syncProduct(review.product_id, session);
+        await this.syncProduct(review.product_id, session);
         return this.response(review);
       });
       await this.cleanup(oldPaths);
@@ -217,8 +216,7 @@ export class ReviewsService {
           { session },
         )
         .exec();
-      if (review.status === 'approved')
-        await this.syncProduct(review.product_id, session);
+      await this.syncProduct(review.product_id, session);
     });
     await this.cleanup(paths);
     return { deleted: true, reviewId };
@@ -244,19 +242,9 @@ export class ReviewsService {
   }
 
   private async syncProduct(productId: Types.ObjectId, session: ClientSession) {
-    const summary = await this.repository.approvedSummary(productId, session);
+    const rating = await this.repository.approvedRating(productId, session);
     await this.products
-      .updateOne(
-        { _id: productId },
-        {
-          $set: {
-            'ratings.average': summary.average,
-            'ratings.distribution': summary.distribution,
-            reviewCount: summary.count,
-          },
-        },
-        { session },
-      )
+      .updateOne({ _id: productId }, { $set: { rating } }, { session })
       .exec();
   }
 
@@ -265,7 +253,7 @@ export class ReviewsService {
     user: AuthenticatedUser,
     session: ClientSession,
   ) {
-    if (!review.customer_id.equals(user.customerId))
+    if (!review.customer_id?.equals(user.customerId))
       throw new ForbiddenException('Not your review');
     const customer = await this.customers
       .findById(user.customerId)

@@ -36,8 +36,8 @@ export const PUBLIC_PRODUCT_FIELDS = [
   'pricing',
   'seo',
   'tags',
-  'ratings',
-  'reviewCount',
+  'rating',
+  'review_id',
   'isAvailable',
   'isFeatured',
   'createdAt',
@@ -122,7 +122,7 @@ export class ProductRepository extends BaseRepository<ProductDocument> {
         $or: [{ category: source.category }, { tags: { $in: source.tags } }],
       })
       .select(PUBLIC_PRODUCT_FIELDS)
-      .sort({ 'ratings.average': -1, reviewCount: -1 })
+      .sort({ rating: -1 })
       .limit(limit)
       .lean<PublicProduct[]>()
       .exec();
@@ -160,7 +160,7 @@ export class ProductRepository extends BaseRepository<ProductDocument> {
         : new Types.ObjectId(options.category);
     }
     if (options.rating !== undefined) {
-      filter['ratings.average'] = { $gte: options.rating };
+      filter.rating = { $gte: options.rating };
     }
     if (options.available !== undefined) filter.isAvailable = options.available;
     if (options.minPrice !== undefined || options.maxPrice !== undefined) {
@@ -183,7 +183,7 @@ export class ProductRepository extends BaseRepository<ProductDocument> {
       [ProductSort.NEWEST]: { createdAt: -1 },
       [ProductSort.PRICE_ASC]: { pricing: 1 },
       [ProductSort.PRICE_DESC]: { pricing: -1 },
-      [ProductSort.RATING]: { 'ratings.average': -1, reviewCount: -1 },
+      [ProductSort.RATING]: { rating: -1 },
     };
     return sorts[sort];
   }

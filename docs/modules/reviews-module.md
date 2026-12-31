@@ -19,19 +19,14 @@ Each customer may review a product once. The unique `{ product_id, customer_id }
 
 ## Schema and rollout
 
-`Review` stores product/customer references, a name snapshot, rating, comment, image URLs, private storage paths, status, and timestamps. `Product.review_id` and `Customer.reviews` are new arrays. Existing `Product.ratings` and `reviewCount` fields retain their names and values; the public product projection is unchanged. Product aggregates are recalculated from approved review records within transactions whenever approved membership or rating changes. Pending creations do not overwrite existing rating values without a reliable historical review source. Once a product has an approved review transition, its aggregate reflects its approved Review documents only.
+`Review` stores product/customer references, a name snapshot, rating, comment, image URLs, private storage paths, status, and timestamps. `Product.review_id` and `Customer.reviews` contain review IDs. `Product.rating` is recalculated from approved review records within transactions after every review write. Pending and rejected reviews contribute nothing; an empty approved set yields zero.
 
-No document backfill is required: Mongoose supplies empty array defaults for new documents, and `$addToSet`/`$pull` work on existing documents without those fields. Do not reset existing ratings or synthesize historical reviews. If you want to materialize missing arrays, these idempotent MongoDB commands are safe:
+The Product collection has already been migrated. No document migration is part of this release.
 
-```javascript
-db.products.updateMany({ review_id: { $exists: false } }, { $set: { review_id: [] } });
-db.customers.updateMany({ reviews: { $exists: false } }, { $set: { reviews: [] } });
-```
-
-Production disables automatic index creation. Before accepting writes, create the Review indexes (on an empty collection or after checking for duplicates):
+The Review schema disables automatic index creation. Before accepting writes, check the deployed Review indexes and create or update them after checking for duplicates:
 
 ```javascript
-db.reviews.createIndex({ product_id: 1, customer_id: 1 }, { unique: true, name: 'review_product_customer_unique' });
+db.reviews.createIndex({ product_id: 1, customer_id: 1 }, { unique: true, partialFilterExpression: { customer_id: { $exists: true } }, name: 'review_product_customer_unique' });
 db.reviews.createIndex({ product_id: 1, status: 1, createdAt: -1 }, { name: 'review_public_listing' });
 db.reviews.createIndex({ customer_id: 1, createdAt: -1 }, { name: 'review_customer_listing' });
 ```

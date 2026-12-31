@@ -22,8 +22,8 @@ The Website Product module exposes the public catalog. All reads return active p
 | `seo`                    | ProductSeo                     | Nested defaults apply                                         |
 | `status`                 | draft/active/inactive/archived | Default `draft`; private on public reads                      |
 | `tags`                   | string[]                       | Default `[]`; maximum 30                                      |
-| `ratings`                | ProductRating                  | Average defaults to 0; distribution to `{}`                   |
-| `reviewCount`            | number                         | Default 0                                                     |
+| `rating`                 | number                         | Default 0; average of approved reviews                        |
+| `review_id`              | ObjectId[]                     | Default `[]`; IDs of all review statuses                      |
 | `isAvailable`            | boolean                        | Default `true`                                                |
 | `isFeatured`             | boolean                        | Default `false`                                               |
 | `createdAt`, `updatedAt` | Date                           | Managed by Mongoose                                           |
@@ -61,7 +61,6 @@ Catalog prices are major currency units (rupees). Orders convert selected varian
 - ProductAttribute: `{ name: string, values: string[] }`.
 - ProductCustomization: `{ text: boolean, images: boolean, spotifyLink: boolean }`.
 - ProductSeo: optional `title`, `description`, and `canonicalUrl`, plus `keywords: string[]`.
-- ProductRating: `{ average: number, distribution: Record<string, number> }`.
 
 ## Public endpoints
 
@@ -73,7 +72,7 @@ Catalog prices are major currency units (rupees). Orders convert selected varian
 | `GET /products/related/:id`  | Related active products by category or tags                                                                              |
 | `GET /products/:slug`        | One active product by slug                                                                                               |
 
-Text search covers name, descriptions, tags, `productId`, and variant SKU. Category, status, pricing, featured, availability, ratings, slug, public ID, variant SKU, and text-search indexes support catalog reads.
+Text search covers name, descriptions, tags, `productId`, and variant SKU. Category, status, pricing, featured, availability, rating, slug, public ID, variant SKU, and text-search indexes support catalog reads.
 
 ## Responses
 
@@ -134,8 +133,8 @@ The supported status/code mappings are 400 `VALIDATION_ERROR`, 401 `UNAUTHORIZED
   "customization": { "text": true, "images": false, "spotifyLink": false },
   "seo": { "keywords": [] },
   "tags": [],
-  "ratings": { "average": 0, "distribution": {} },
-  "reviewCount": 0,
+  "rating": 0,
+  "review_id": [],
   "isAvailable": true,
   "isFeatured": false,
   "createdAt": "2026-08-23T12:00:00.000Z",

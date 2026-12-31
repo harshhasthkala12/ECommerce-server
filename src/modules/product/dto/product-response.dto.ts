@@ -69,14 +69,6 @@ export class ProductSeoResponseDto {
   canonicalUrl?: string;
 }
 
-export class ProductRatingResponseDto {
-  @ApiProperty({ minimum: 0, maximum: 5 })
-  average!: number;
-
-  @ApiProperty({ type: 'object', additionalProperties: { type: 'number' } })
-  distribution!: Record<string, number>;
-}
-
 export class ProductResponseDto {
   @ApiProperty()
   _id!: string;
@@ -126,11 +118,11 @@ export class ProductResponseDto {
   @ApiProperty({ type: [String] })
   tags!: string[];
 
-  @ApiProperty({ type: ProductRatingResponseDto })
-  ratings!: ProductRatingResponseDto;
+  @ApiProperty({ minimum: 0, maximum: 5, default: 0 })
+  rating!: number;
 
-  @ApiProperty({ minimum: 0 })
-  reviewCount!: number;
+  @ApiProperty({ type: [String], description: 'Review MongoDB IDs' })
+  review_id!: string[];
 
   @ApiProperty()
   isAvailable!: boolean;

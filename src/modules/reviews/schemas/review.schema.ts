@@ -4,7 +4,13 @@ import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
 export const REVIEW_STATUSES = ['pending', 'approved', 'rejected'] as const;
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
 
-@Schema({ collection: 'reviews', timestamps: true, versionKey: false })
+@Schema({
+  collection: 'reviews',
+  timestamps: true,
+  versionKey: false,
+  autoCreate: false,
+  autoIndex: false,
+})
 export class Review {
   _id!: Types.ObjectId;
 
@@ -56,7 +62,11 @@ export type ReviewDocument = HydratedDocument<Review>;
 export const ReviewSchema = SchemaFactory.createForClass(Review);
 ReviewSchema.index(
   { product_id: 1, customer_id: 1 },
-  { unique: true, name: 'review_product_customer_unique' },
+  {
+    unique: true,
+    partialFilterExpression: { customer_id: { $exists: true } },
+    name: 'review_product_customer_unique',
+  },
 );
 ReviewSchema.index(
   { product_id: 1, status: 1, createdAt: -1 },
