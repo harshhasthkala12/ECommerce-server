@@ -237,6 +237,9 @@ export class Product implements ProductCatalogItem {
   })
   tags!: string[];
 
+  @Prop({ type: [MongooseSchema.Types.ObjectId], ref: 'Review', default: [] })
+  review_id!: Types.ObjectId[];
+
   @Prop({ type: ProductRatingDefinition, default: () => ({}) })
   ratings!: ProductRatingSchema;
 

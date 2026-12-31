@@ -21,6 +21,9 @@ export class Customer {
   })
   orders!: Types.ObjectId[];
 
+  @Prop({ type: [MongooseSchema.Types.ObjectId], ref: 'Review', default: [] })
+  reviews!: Types.ObjectId[];
+
   createdAt!: Date;
   updatedAt!: Date;
 }

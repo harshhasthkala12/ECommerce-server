@@ -59,6 +59,7 @@ export interface ProductCatalogItem {
   seo: ProductSeo;
   status: ProductStatus;
   tags: string[];
+  review_id: Types.ObjectId[];
   ratings: ProductRating;
   reviewCount: number;
   isAvailable: boolean;

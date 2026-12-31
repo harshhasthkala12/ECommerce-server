@@ -1,7 +1,7 @@
 import { CustomerSchema } from './customer.schema';
 
 describe('CustomerSchema', () => {
-  it('contains only minimal identity and order-reference fields', () => {
+  it('keeps identity, order references, and review references', () => {
     expect(Object.keys(CustomerSchema.paths).sort()).toEqual(
       [
         '_id',
@@ -10,10 +10,12 @@ describe('CustomerSchema', () => {
         'name',
         'orders',
         'phone',
+        'reviews',
         'updatedAt',
       ].sort(),
     );
     expect(CustomerSchema.path('orders').options.ref).toBe('Order');
+    expect(CustomerSchema.path('reviews').options.ref).toBe('Review');
   });
 
   it('uniquely indexes Firebase UID and phone', () => {
